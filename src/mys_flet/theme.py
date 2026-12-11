@@ -36,7 +36,7 @@ LIGHT = {
 THEMES = {"dark": DARK, "light": LIGHT}
 
 # Высота шапок колонок (список бесед и чат) — их нижние линии на одном уровне.
-HEADER_H = 72
+HEADER_H = 78
 
 # Ресурсы (шрифты, иконка) лежат в пакете mys_ui — им и остаётся assets_dir.
 ASSETS_DIR = os.path.dirname(mys_ui.__file__)

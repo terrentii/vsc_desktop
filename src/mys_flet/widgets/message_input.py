@@ -31,7 +31,7 @@ class MessageInput:
                           border=ft.Border.all(1, t["border2"]), bgcolor=t["surface"],
                           padding=ft.Padding.symmetric(horizontal=8, vertical=2),
                           tooltip="Отменить ответ (Esc)", on_click=lambda _e: self.clear_reply())],
-            visible=False)
+            visible=False, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         self.btn_attach = BrutalButton("Файл", on_click=on_attach,
                                        tooltip="Отправить файл")
         self.btn_send = BrutalButton("Отправить", "primary", on_click=self._submit)

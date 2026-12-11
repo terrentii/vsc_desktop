@@ -83,7 +83,8 @@ class ConversationList:
                 from mys_flet.widgets.avatar import avatar
                 row.insert(0, avatar(c.get("avatar"), title, 34))
             items.append(ft.Container(
-                content=ft.Row(row, spacing=10), tooltip=title,
+                content=ft.Row(row, spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                tooltip=title,
                 padding=ft.Padding.symmetric(horizontal=16, vertical=10),
                 bgcolor=t["activeBg"] if active else None,
                 border=ft.Border.only(

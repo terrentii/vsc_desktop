@@ -161,11 +161,12 @@ class MainView:
         self._chat_header = ft.Container(
             height=theme.HEADER_H, bgcolor=t["surface"],
             border=ft.Border.only(bottom=ft.BorderSide(2, t["line"])),
-            padding=ft.Padding.symmetric(horizontal=20, vertical=6), visible=False,
+            padding=ft.Padding.symmetric(horizontal=20, vertical=8), visible=False,
             content=ft.Row([
                 self._chat_avatar,
                 ft.Column([self._chat_name,
-                           ft.Row([self._chat_sub, self._chat_online], spacing=14)],
+                           ft.Row([self._chat_sub, self._chat_online], spacing=14,
+                                  vertical_alignment=ft.CrossAxisAlignment.CENTER)],
                           spacing=2, expand=True, alignment=ft.MainAxisAlignment.CENTER),
                 self._chat_badge, self._btn_room_settings.ctl,
             ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -182,7 +183,8 @@ class MainView:
             border=ft.Border.only(bottom=ft.BorderSide(1, t["border2"])),
             padding=ft.Padding.symmetric(horizontal=20, vertical=8),
             content=ft.Row([self._invite_text, self._btn_invite_accept.ctl,
-                            self._btn_invite_decline.ctl], spacing=10))
+                            self._btn_invite_decline.ctl], spacing=10,
+                           vertical_alignment=ft.CrossAxisAlignment.CENTER))
 
         # «пусто / чат / плашка P2P»; подсказка зависит от режима (_sync_mode_ui)
         self._empty_hint = ft.Text("", size=18, weight=ft.FontWeight.W_600, color=t["text2"],

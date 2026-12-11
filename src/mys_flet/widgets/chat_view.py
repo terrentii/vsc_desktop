@@ -141,16 +141,19 @@ class ChatView:
     def _row(self, r: dict) -> ft.Control:
         t = theme.tokens()
         own = r["direction"] == "out"
-        head: list[ft.Control] = [
-            ft.Text(r["author"], size=19, weight=ft.FontWeight.W_700,
-                    color=t["accent"] if own else t["text"], selectable=False),
-        ]
+        # Имя, время и пометка — одним Text со span-ами: разные размеры шрифта
+        # стоят на общей базовой линии, а не центрируются по высоте.
+        spans = [ft.TextSpan(r["author"], ft.TextStyle(
+            size=19, weight=ft.FontWeight.W_700, color=t["accent"] if own else t["text"]))]
         if r["when"]:
-            head.append(ft.Text(r["when"], style=theme.mono(color=t["text2"])))
+            spans.append(ft.TextSpan("   " + r["when"], theme.mono(color=t["text2"])))
         if own and r["status"] in ("pending", "failed"):
-            head.append(ft.Text("● НЕ ДОСТАВЛЕНО" if r["status"] == "pending" else "● НЕ ОТПРАВЛЕНО",
-                                style=theme.mono(color=t["warn"], bold=True)))
-        actions = ft.Row(spacing=8, visible=False)
+            mark = "● НЕ ДОСТАВЛЕНО" if r["status"] == "pending" else "● НЕ ОТПРАВЛЕНО"
+            spans.append(ft.TextSpan("   " + mark, theme.mono(color=t["warn"], bold=True)))
+        head: list[ft.Control] = [ft.Text(spans=spans, no_wrap=True)]
+        # Кнопки действий скрываются прозрачностью, а не visible: место под них
+        # занято всегда, и шапка не меняет высоту при наведении.
+        actions = ft.Row(spacing=8, opacity=0, disabled=True)
         for name in self._actions_for(r):
             key = {"ОТВЕТИТЬ": "reply", "ИЗМЕНИТЬ": "edit", "УДАЛИТЬ": "delete"}[name]
             actions.controls.append(BrutalButton(
@@ -158,8 +161,9 @@ class ChatView:
                 on_click=lambda k=key, mid=r["id"]: self._cb[k](mid)).ctl)
         head += [ft.Container(expand=True), actions]
 
-        body: list[ft.Control] = [ft.Row(head, spacing=12,
-                                         vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+        body: list[ft.Control] = [ft.Container(
+            height=36 if actions.controls else None,  # высота small-кнопки с тенью
+            content=ft.Row(head, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER))]
         if r["reply_author"]:
             q = f"↩ {r['reply_author']} — {r['reply_snippet']}" if r["reply_snippet"] else f"↩ {r['reply_author']}"
             body.append(ft.Text(q, style=theme.mono(color=t["text2"]), no_wrap=True,
@@ -173,7 +177,8 @@ class ChatView:
         )
 
     def _hover(self, e, actions: ft.Row) -> None:
-        actions.visible = bool(e.data)
+        actions.opacity = 1 if e.data else 0
+        actions.disabled = not e.data  # невидимые кнопки не нажимаются
         actions.update()
 
     def _content(self, r: dict) -> ft.Control:
@@ -217,7 +222,8 @@ class ChatView:
                     padding=ft.Padding.only(left=13, right=6, top=4, bottom=4),
                     border=ft.Border.only(bottom=ft.BorderSide(1, t["border2"])),
                     content=ft.Row([ft.Text("//// CODE", style=theme.mono(color=t["text2"], bold=True)),
-                                    ft.Container(expand=True), btn.ctl])),
+                                    ft.Container(expand=True), btn.ctl],
+                                   vertical_alignment=ft.CrossAxisAlignment.CENTER)),
                 ft.Container(padding=ft.Padding.all(13),
                              content=ft.Text(code, font_family=theme.FONT_MONO, size=17,
                                              color=t["text"], selectable=True)),

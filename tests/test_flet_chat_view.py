@@ -69,3 +69,33 @@ def test_file_click_fetches_then_saves():
     v.show_messages([_msg(5, kind="file", body=b"123", filename="a.bin")])
     v._file_clicked(v.rows[0])
     assert calls == [("fetch", 5), ("save", "a.bin")]
+
+
+def test_head_height_stable_on_hover():
+    """Кнопки действий не меняют высоту шапки: место под них занято всегда,
+    скрыты они прозрачностью и не нажимаются, пока строка не под курсором."""
+    v, _ = _view()
+    v.actions_enabled = True
+    v.show_messages([_msg(1, "out", wire_seq=7)])
+    row = v.list.controls[0]
+    head = row.content.controls[0]
+    actions = head.content.controls[-1]
+    assert head.height == 36
+    assert actions.opacity == 0 and actions.disabled
+
+    class _E:
+        data = True
+    actions.update = lambda: None
+    v._hover(_E(), actions)
+    assert actions.opacity == 1 and not actions.disabled
+    assert head.height == 36
+
+
+def test_author_and_time_share_baseline():
+    """Имя и время — span-ы одного Text (общая базовая линия)."""
+    v, _ = _view()
+    v.show_messages([dict(_msg(1, "out"), sent_at=1.0, status="pending")])
+    head = v.list.controls[0].content.controls[0]
+    text = head.content.controls[0]
+    assert [s.text.strip() for s in text.spans][0] == "я"
+    assert len(text.spans) == 3
