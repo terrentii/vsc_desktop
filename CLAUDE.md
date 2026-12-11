@@ -21,7 +21,7 @@
 | Область | Технология |
 |---------|-----------|
 | Язык | Python 3.13 (venv в `.venv/`) |
-| GUI | PySide6 (Qt) |
+| GUI | PySide6 (Qt) → переносится на Flet 1.x (`src/mys_flet/`, план: `docs/flet-migration.md`) |
 | Сеть P2P | `asyncio` сокеты |
 | Сеть централизованная | `httpx` (REST) + `websockets` |
 | Крипто | `cryptography`, `argon2-cffi`, PAKE |

@@ -19,10 +19,14 @@ dependencies = [
 dev = ["pytest>=8.0", "pytest-qt>=4.4", "pytest-asyncio>=0.23"]
 # Прямой канал WebRTC (P2P без relay); без него сессии идут через сервер.
 webrtc = ["aiortc>=1.9"]
+# UI на Flet (перенос с PySide6 идёт поэтапно, см. docs/flet-migration.md).
+flet = ["flet[all]>=1.1.4,<2"]
 
 # Точка входа GUI: pip создаёт исполняемый файл `mys-desktop` в bin/ окружения.
 [project.gui-scripts]
 mys-desktop = "mys_ui.app:main"
+# Flet-версия UI (пока параллельно с Qt): pip install -e .[flet]
+mys-desktop-flet = "mys_flet.app:main"
 
 [build-system]
 requires = ["setuptools>=68"]
