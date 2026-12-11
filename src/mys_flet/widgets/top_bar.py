@@ -23,7 +23,7 @@ class TopBar:
         self.chip = ft.Container(
             visible=False, bgcolor=t["surface"], border=ft.Border.all(1, t["border2"]),
             padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-            content=ft.Text("", style=theme.mono(13, color=t["text"], bold=True), no_wrap=True),
+            content=ft.Text("", style=theme.mono(color=t["text"], bold=True), no_wrap=True),
         )
         self.btn_login = BrutalButton("Войти в Центр", "primary", small=True, on_click=on_login)
         self.btn_login.set_visible(False)

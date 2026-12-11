@@ -147,12 +147,12 @@ class MainView:
 
     def _build_chat_pane(self) -> ft.Control:
         t = theme.tokens()
-        self._chat_name = ft.Text("", size=26, weight=ft.FontWeight.W_600, color=t["text"],
+        self._chat_name = ft.Text("", size=theme.FS_TITLE, weight=ft.FontWeight.W_700, color=t["text"],
                                   no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS)
-        self._chat_sub = ft.Text("", style=theme.mono(16, color=t["text3"]), selectable=True)
-        self._chat_online = ft.Text("", style=theme.mono(13, bold=True), visible=False)
+        self._chat_sub = ft.Text("", style=theme.mono(color=t["text2"], bold=True), selectable=True)
+        self._chat_online = ft.Text("", style=theme.mono(bold=True), visible=False)
         self._chat_badge = ft.Container(
-            content=ft.Text("", style=theme.mono(16, color=t["text3"])),
+            content=ft.Text("", style=theme.mono(color=t["text2"], bold=True)),
             border=ft.Border.all(1, t["border2"]),
             padding=ft.Padding.symmetric(horizontal=10, vertical=5))
         self._btn_room_settings = BrutalButton("Настройки", small=True,
@@ -161,18 +161,18 @@ class MainView:
         self._chat_header = ft.Container(
             height=theme.HEADER_H, bgcolor=t["surface"],
             border=ft.Border.only(bottom=ft.BorderSide(2, t["line"])),
-            padding=ft.Padding.symmetric(horizontal=20, vertical=10), visible=False,
+            padding=ft.Padding.symmetric(horizontal=20, vertical=6), visible=False,
             content=ft.Row([
                 self._chat_avatar,
                 ft.Column([self._chat_name,
                            ft.Row([self._chat_sub, self._chat_online], spacing=14)],
-                          spacing=4, expand=True, alignment=ft.MainAxisAlignment.CENTER),
+                          spacing=2, expand=True, alignment=ft.MainAxisAlignment.CENTER),
                 self._chat_badge, self._btn_room_settings.ctl,
             ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
 
         # плашка «X предлагает диалог / приглашает: Принять — Отклонить»
-        self._invite_text = ft.Text("", style=theme.mono(13, color=t["text3"]), expand=True)
+        self._invite_text = ft.Text("", style=theme.mono(color=t["text"], bold=True), expand=True)
         self._btn_invite_accept = BrutalButton("Принять", "primary", small=True,
                                                on_click=lambda: self._dialog_action("accept"))
         self._btn_invite_decline = BrutalButton("Отклонить", small=True,
@@ -184,14 +184,18 @@ class MainView:
             content=ft.Row([self._invite_text, self._btn_invite_accept.ctl,
                             self._btn_invite_decline.ctl], spacing=10))
 
-        # «пусто / чат / плашка P2P»
+        # «пусто / чат / плашка P2P»; подсказка зависит от режима (_sync_mode_ui)
+        self._empty_hint = ft.Text("", size=18, weight=ft.FontWeight.W_600, color=t["text2"],
+                                   text_align=ft.TextAlign.CENTER, width=460)
         self._empty = ft.Container(
             expand=True, alignment=ft.Alignment.CENTER,
             content=ft.Column([
-                ft.Image(src=theme.LOGO, height=48, fit=ft.BoxFit.CONTAIN),
-                ft.Text("ВЫБЕРИТЕ ДИАЛОГ\nИЛИ НАЧНИТЕ НОВЫЙ", style=theme.mono(13, color=t["text3"]),
+                ft.Image(src=theme.LOGO, height=110, fit=ft.BoxFit.CONTAIN),
+                ft.Text("ВЫБЕРИТЕ ДИАЛОГ\nИЛИ НАЧНИТЕ НОВЫЙ",
+                        style=theme.mono(24, color=t["text"], bold=True, caps_spacing=0.06),
                         text_align=ft.TextAlign.CENTER),
-            ], spacing=20, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+                self._empty_hint,
+            ], spacing=18, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER))
         self._chat_box = ft.Column([self.chat.ctl, self.input.ctl], spacing=0, expand=True,
                                    visible=False)
         self.p2p_banner.ctl.visible = False
@@ -212,11 +216,11 @@ class MainView:
 
     def _build_status_bar(self) -> ft.Control:
         t = theme.tokens()
-        self._status_text = ft.Text("ГОТОВО", style=theme.mono(13, color=t["text2"]))
-        self._status_mono = ft.Text("", style=theme.mono(13, color=t["text3"]))
-        dot = ft.Container(width=8, height=8, bgcolor=t["success"], shadow=theme.shadow(2, t["line"]))
+        self._status_text = ft.Text("ГОТОВО", style=theme.mono(color=t["text"], bold=True))
+        self._status_mono = ft.Text("", style=theme.mono(color=t["text2"], bold=True))
+        dot = ft.Container(width=10, height=10, bgcolor=t["success"], shadow=theme.shadow(2, t["line"]))
         return ft.Container(
-            height=28, bgcolor=t["surface2"], border=ft.Border.only(top=ft.BorderSide(2, t["line"])),
+            height=34, bgcolor=t["surface2"], border=ft.Border.only(top=ft.BorderSide(2, t["line"])),
             padding=ft.Padding.symmetric(horizontal=16),
             content=ft.Row([dot, ft.Container(width=0), self._status_text,
                             ft.Container(expand=True), self._status_mono],
@@ -236,6 +240,10 @@ class MainView:
             account = getattr(sess, "username", None) if sess else None
         self.top.update_status(mode, account=account)
         self._status_mono.value = "P2P · E2E" if mode == DECENTRALIZED else "ЦЕНТР · soufos.ru"
+        self._empty_hint.value = (
+            "P2P-канал открывается по общей секретной фразе: сервер не видит ни фразу, ни текст."
+            if mode == DECENTRALIZED else
+            "Комнаты и диалоги синхронизируются с веб-версией soufos.ru.")
 
     def _on_mode(self, mode: str) -> None:
         prefs.save_mode(mode)

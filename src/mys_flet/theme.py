@@ -36,7 +36,7 @@ LIGHT = {
 THEMES = {"dark": DARK, "light": LIGHT}
 
 # Высота шапок колонок (список бесед и чат) — их нижние линии на одном уровне.
-HEADER_H = 80
+HEADER_H = 72
 
 # Ресурсы (шрифты, иконка) лежат в пакете mys_ui — им и остаётся assets_dir.
 ASSETS_DIR = os.path.dirname(mys_ui.__file__)
@@ -78,7 +78,13 @@ def apply(page: ft.Page) -> None:
     page.spacing = 0
 
 
-def mono(size: int = 13, *, color: str | None = None, bold: bool = False,
+# Шкала размеров текста, px. Размеры фиксированные: от размеров окна не зависят.
+FS_LABEL = 15    # моно-метки, статус, чипы
+FS_BODY = 20     # текст сообщений, поля ввода
+FS_TITLE = 28    # заголовок открытого чата
+
+
+def mono(size: int = FS_LABEL, *, color: str | None = None, bold: bool = False,
          caps_spacing: float = 0.0) -> ft.TextStyle:
     """Моно-стиль меток; ``caps_spacing`` — разрядка капса (доля размера)."""
     return ft.TextStyle(

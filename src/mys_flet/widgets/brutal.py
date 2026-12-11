@@ -35,12 +35,14 @@ class BrutalButton:
         self.checked = False
         self.on_click = on_click
         s = self._shadow()
-        self._label = ft.Text(text, size=14 if small else 16, weight=ft.FontWeight.W_600,
+        self._label = ft.Text(text, size=16 if small else 18, weight=ft.FontWeight.W_700,
                               no_wrap=True)
         self._face = ft.Container(
             content=self._label,
-            alignment=ft.Alignment.CENTER,
-            padding=ft.Padding.symmetric(horizontal=0 if width else (12 if small else 20)),
+            # alignment растягивает контейнер на всё место — только для заданной ширины
+            alignment=ft.Alignment.CENTER if (width or expand) else None,
+            padding=ft.Padding.symmetric(horizontal=0 if width else (12 if small else 20),
+                                         vertical=0 if (width or expand) else (5 if small else 10)),
             height=(36 if small else CONTROL_H) - s,
             margin=ft.Margin.only(right=s, bottom=s),
             animate=ft.Animation(_PRESS_MS, ft.AnimationCurve.EASE_OUT),
@@ -140,7 +142,7 @@ class BrutalButton:
 
 def field(*, hint: str = "", value: str = "", password: bool = False,
           on_submit: Callable[[], None] | None = None, autofocus: bool = False,
-          size: int = 16, multiline: bool = False, expand: bool | int | None = None,
+          size: int = 18, multiline: bool = False, expand: bool | int | None = None,
           on_change=None) -> ft.TextField:
     """Поле ввода DS: 2px ink-рамка, квадратные углы, фокус — кобальтовая рамка
     (в Qt — кобальтовая смещённая тень; у TextField тени нет, рамка ближе всего)."""
@@ -149,7 +151,7 @@ def field(*, hint: str = "", value: str = "", password: bool = False,
         value=value, hint_text=hint, password=password, autofocus=autofocus,
         multiline=multiline, min_lines=1, max_lines=6 if multiline else 1,
         shift_enter=multiline, expand=expand,
-        text_size=size, color=t["text"], bgcolor=t["field"], filled=True, fill_color=t["field"],
+        text_size=size, text_style=ft.TextStyle(weight=ft.FontWeight.W_600), color=t["text"], bgcolor=t["field"], filled=True, fill_color=t["field"],
         border=ft.OutlineInputBorder(border_radius=0), border_width=2,
         border_color=t["line"], focused_border_color=t["accent"], focused_border_width=2,
         cursor_color=t["accent"], selection_color=t["accent"],
@@ -162,7 +164,7 @@ def field(*, hint: str = "", value: str = "", password: bool = False,
 
 def label(text: str) -> ft.Text:
     """Метка поля (FieldLabel): моно-капс, text2."""
-    return ft.Text(text, style=theme.mono(13, bold=True))
+    return ft.Text(text, style=theme.mono(bold=True))
 
 
 def warn_box(text: str) -> ft.Container:
@@ -173,7 +175,7 @@ def warn_box(text: str) -> ft.Container:
         padding=ft.Padding.symmetric(horizontal=16, vertical=12),
         content=ft.Row(
             [ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color=t["warning"], size=22),
-             ft.Text(text, color=t["text2"], size=16, expand=True)],
+             ft.Text(text, color=t["text2"], size=17, weight=ft.FontWeight.W_600, expand=True)],
             spacing=12, vertical_alignment=ft.CrossAxisAlignment.START,
         ),
     )

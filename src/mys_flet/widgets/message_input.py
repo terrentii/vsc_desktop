@@ -20,14 +20,14 @@ class MessageInput:
         self._on_reply_cancel = on_reply_cancel
         self._on_typed = on_typed
         self._programmatic = False
-        self.field = field(hint="Сообщение…", multiline=True, expand=True, size=20,
+        self.field = field(hint="Сообщение…", multiline=True, expand=True, size=theme.FS_BODY,
                            on_change=self._changed)
         self.field.on_submit = lambda _e: self._submit()
-        self._reply_label = ft.Text("", style=theme.mono(14, color=t["text3"]), expand=True,
+        self._reply_label = ft.Text("", style=theme.mono(color=t["text2"], bold=True), expand=True,
                                     no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS)
         self._reply_bar = ft.Row(
             [self._reply_label,
-             ft.Container(content=ft.Text("✕", style=theme.mono(14, color=t["text2"])),
+             ft.Container(content=ft.Text("✕", style=theme.mono(16, color=t["text2"], bold=True)),
                           border=ft.Border.all(1, t["border2"]), bgcolor=t["surface"],
                           padding=ft.Padding.symmetric(horizontal=8, vertical=2),
                           tooltip="Отменить ответ (Esc)", on_click=lambda _e: self.clear_reply())],
@@ -37,7 +37,7 @@ class MessageInput:
         self.btn_send = BrutalButton("Отправить", "primary", on_click=self._submit)
         self.ctl = ft.Container(
             bgcolor=t["surface"], border=ft.Border.only(top=ft.BorderSide(2, t["line"])),
-            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+            padding=ft.Padding.symmetric(horizontal=16, vertical=10),
             content=ft.Column([
                 self._reply_bar,
                 ft.Row([self.btn_attach.ctl, self.field, self.btn_send.ctl], spacing=10,

@@ -21,8 +21,8 @@ class ConversationList:
         self._selected_id: int | None = None  # переживает repopulate
         self._ids: list[int] = []
 
-        self.title = ft.Text("ДИАЛОГИ", style=theme.mono(13, color=t["text"], bold=True))
-        self.count = ft.Text("0", style=theme.mono(13, color=t["text3"], bold=True))
+        self.title = ft.Text("ДИАЛОГИ", style=theme.mono(17, color=t["text"], bold=True, caps_spacing=0.06))
+        self.count = ft.Text("0", style=theme.mono(17, color=t["text2"], bold=True))
         header = ft.Container(
             height=theme.HEADER_H, padding=ft.Padding.symmetric(horizontal=16, vertical=12),
             border=ft.Border.only(bottom=ft.BorderSide(2, t["line"])),
@@ -76,7 +76,7 @@ class ConversationList:
             text = (f"{title}  · приглашение" if c.get("invited")
                     else (f"{title}  · черновик" if c.get("draft") else title))
             active = c["id"] == self._selected_id
-            row = [ft.Text(text, size=21, font_family=theme.FONT_UI, no_wrap=True,
+            row = [ft.Text(text, size=22, weight=ft.FontWeight.W_600, font_family=theme.FONT_UI, no_wrap=True,
                            overflow=ft.TextOverflow.ELLIPSIS, expand=True,
                            color="#ffffff" if active else t["text"])]
             if c.get("central"):
@@ -84,7 +84,7 @@ class ConversationList:
                 row.insert(0, avatar(c.get("avatar"), title, 34))
             items.append(ft.Container(
                 content=ft.Row(row, spacing=10), tooltip=title,
-                padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+                padding=ft.Padding.symmetric(horizontal=16, vertical=10),
                 bgcolor=t["activeBg"] if active else None,
                 border=ft.Border.only(
                     left=ft.BorderSide(3, t["activeEdge"]) if active else None,
@@ -94,6 +94,14 @@ class ConversationList:
                 on_hover=(None if active else self._hover),
                 data=c["id"],
             ))
+        if not items:  # пустой список — подсказка вместо пустоты
+            items.append(ft.Container(
+                padding=ft.Padding.all(20),
+                content=ft.Text(
+                    "Каналов пока нет.\nНажмите «+ НОВЫЙ КАНАЛ» и введите общую фразу."
+                    if self._mode == DECENTRALIZED else
+                    "Комнат пока нет.\nСоздайте комнату, войдите по коду «#» или напишите пользователю «@».",
+                    size=17, weight=ft.FontWeight.W_600, color=t["text2"])))
         self.list.controls = items
 
     def _hover(self, e) -> None:

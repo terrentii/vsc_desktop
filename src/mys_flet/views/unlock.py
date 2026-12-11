@@ -22,7 +22,7 @@ class UnlockView:
         self.password = field(hint="••••••••", password=True, autofocus=True,
                               on_submit=self._on_submit)
         self.confirm = field(hint="••••••••", password=True, on_submit=self._on_submit)
-        self.error = ft.Text("", color=t["warn"], size=15)
+        self.error = ft.Text("", color=t["warn"], size=17, weight=ft.FontWeight.W_700)
         self.submit = BrutalButton("Создать" if self._creating else "Разблокировать",
                                    "primary", on_click=self._on_submit, expand=True)
 
@@ -32,7 +32,7 @@ class UnlockView:
             ft.Text("МЫС", size=40, weight=ft.FontWeight.W_700, color=t["text"],
                     text_align=ft.TextAlign.CENTER),
             ft.Text("СОЗДАНИЕ ХРАНИЛИЩА" if self._creating else "РАЗБЛОКИРОВКА VAULT",
-                    style=theme.mono(13, bold=True), text_align=ft.TextAlign.CENTER),
+                    style=theme.mono(16, bold=True, caps_spacing=0.06), text_align=ft.TextAlign.CENTER),
             ft.Container(height=16),
             ft.Column([label("МАСТЕР-ПАРОЛЬ"), self.password], spacing=8,
                       horizontal_alignment=ft.CrossAxisAlignment.STRETCH),

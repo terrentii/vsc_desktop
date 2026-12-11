@@ -92,7 +92,7 @@ class ChatView:
         self.peer_read = 0
         self.rows: list[dict] = []  # отображаемые строки (для тестов/поиска)
         self.list = ft.ListView(expand=True, spacing=0, auto_scroll=True,
-                                padding=ft.Padding.symmetric(vertical=8))
+                                padding=ft.Padding.symmetric(vertical=4))
         self.ctl = ft.Container(content=self.list, expand=True, bgcolor=theme.tokens()["bg"])
 
     def count(self) -> int:
@@ -142,14 +142,14 @@ class ChatView:
         t = theme.tokens()
         own = r["direction"] == "out"
         head: list[ft.Control] = [
-            ft.Text(r["author"], size=17, weight=ft.FontWeight.W_700,
+            ft.Text(r["author"], size=19, weight=ft.FontWeight.W_700,
                     color=t["accent"] if own else t["text"], selectable=False),
         ]
         if r["when"]:
-            head.append(ft.Text(r["when"], style=theme.mono(13, color=t["text3"])))
+            head.append(ft.Text(r["when"], style=theme.mono(color=t["text2"])))
         if own and r["status"] in ("pending", "failed"):
             head.append(ft.Text("● НЕ ДОСТАВЛЕНО" if r["status"] == "pending" else "● НЕ ОТПРАВЛЕНО",
-                                style=theme.mono(13, color=t["warn"])))
+                                style=theme.mono(color=t["warn"], bold=True)))
         actions = ft.Row(spacing=8, visible=False)
         for name in self._actions_for(r):
             key = {"ОТВЕТИТЬ": "reply", "ИЗМЕНИТЬ": "edit", "УДАЛИТЬ": "delete"}[name]
@@ -162,12 +162,12 @@ class ChatView:
                                          vertical_alignment=ft.CrossAxisAlignment.CENTER)]
         if r["reply_author"]:
             q = f"↩ {r['reply_author']} — {r['reply_snippet']}" if r["reply_snippet"] else f"↩ {r['reply_author']}"
-            body.append(ft.Text(q, style=theme.mono(13, color=t["text3"]), no_wrap=True,
+            body.append(ft.Text(q, style=theme.mono(color=t["text2"]), no_wrap=True,
                                 overflow=ft.TextOverflow.ELLIPSIS))
         body.append(self._content(r))
         return ft.Container(
-            content=ft.Column(body, spacing=8, tight=True),
-            padding=ft.Padding.symmetric(horizontal=26, vertical=16),
+            content=ft.Column(body, spacing=4, tight=True),
+            padding=ft.Padding.symmetric(horizontal=20, vertical=10),
             border=ft.Border.only(bottom=ft.BorderSide(1, t["border2"])),
             on_hover=(lambda e, a=actions: self._hover(e, a)) if actions.controls else None,
         )
@@ -187,7 +187,7 @@ class ChatView:
             )
         if r["kind"] == "file":
             return ft.Container(
-                content=ft.Text(r["text"], size=18, color=t["text"]),
+                content=ft.Text(r["text"], size=theme.FS_BODY, weight=ft.FontWeight.W_600, color=t["text"]),
                 bgcolor=t["surface"], border=ft.Border.all(1, t["border2"]),
                 padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                 on_click=lambda _e: self._file_clicked(r),
@@ -196,7 +196,7 @@ class ChatView:
         for is_code, text in _split_segments(r["text"]):
             if not is_code:
                 if text.strip():
-                    parts.append(ft.Text(text.strip("\n"), size=18, color=t["text"],
+                    parts.append(ft.Text(text.strip("\n"), size=theme.FS_BODY, weight=ft.FontWeight.W_600, color=t["text"],
                                          selectable=True))
                 continue
             parts.append(self._code_block(text))
@@ -216,10 +216,10 @@ class ChatView:
                 ft.Container(
                     padding=ft.Padding.only(left=13, right=6, top=4, bottom=4),
                     border=ft.Border.only(bottom=ft.BorderSide(1, t["border2"])),
-                    content=ft.Row([ft.Text("//// CODE", style=theme.mono(13, color=t["text3"])),
+                    content=ft.Row([ft.Text("//// CODE", style=theme.mono(color=t["text2"], bold=True)),
                                     ft.Container(expand=True), btn.ctl])),
                 ft.Container(padding=ft.Padding.all(13),
-                             content=ft.Text(code, font_family=theme.FONT_MONO, size=15,
+                             content=ft.Text(code, font_family=theme.FONT_MONO, size=17,
                                              color=t["text"], selectable=True)),
             ], spacing=0, tight=True),
         )

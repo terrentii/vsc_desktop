@@ -18,14 +18,14 @@ class P2POfflineBanner:
         self._task = None
         self._title = ft.Text("", style=theme.mono(22, color=t["text"], bold=True, caps_spacing=0.08),
                               text_align=ft.TextAlign.CENTER)
-        self._subtitle = ft.Text("", size=17, color=t["text2"], text_align=ft.TextAlign.CENTER)
-        self._note = ft.Text("", style=theme.mono(14, color=t["warn"]), visible=False,
+        self._subtitle = ft.Text("", size=19, weight=ft.FontWeight.W_600, color=t["text2"], text_align=ft.TextAlign.CENTER)
+        self._note = ft.Text("", style=theme.mono(color=t["warn"], bold=True), visible=False,
                              text_align=ft.TextAlign.CENTER)
-        self._countdown = ft.Text("", style=theme.mono(44, color=t["accent"], bold=True),
+        self._countdown = ft.Text("", style=theme.mono(64, color=t["accent"], bold=True),
                                   visible=False)
         self._btn = BrutalButton("ВЫЙТИ НА СВЯЗЬ", "danger", on_click=on_reconnect)
         link = ft.Text(spans=[
-            ft.TextSpan("прочитать переписку", theme.mono(14, color=t["accent"]),
+            ft.TextSpan("прочитать переписку", theme.mono(17, color=t["accent"], bold=True),
                         on_click=lambda _e: on_read_history()),
         ])
         self.ctl = ft.Container(
@@ -33,7 +33,7 @@ class P2POfflineBanner:
             padding=ft.Padding.all(32),
             content=ft.Column(
                 [self._title, self._subtitle, self._note, self._countdown, self._btn.ctl, link],
-                spacing=16, tight=True, width=520,
+                spacing=18, tight=True, width=560,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER),
         )
         self.set_idle()

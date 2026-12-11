@@ -23,7 +23,7 @@ def _dialog(page: ft.Page, title: str, body: list[ft.Control], buttons: list[Bru
     head = ft.Container(
         bgcolor=t["barBg"], padding=ft.Padding.symmetric(horizontal=20, vertical=12),
         border=ft.Border.only(bottom=ft.BorderSide(2, t["line"])),
-        content=ft.Text(title.upper(), style=theme.mono(13, color=t["barFg"], bold=True,
+        content=ft.Text(title.upper(), style=theme.mono(16, color=t["barFg"], bold=True,
                                                         caps_spacing=0.08)),
     )
     content = ft.Container(
@@ -57,7 +57,7 @@ def confirm(page: ft.Page, title: str, text: str, on_result: Callable[[bool], No
     def done(ok: bool):
         _close(page)
         on_result(ok)
-    dlg = _dialog(page, title, [ft.Text(text, color=theme.tokens()["text"], size=16),
+    dlg = _dialog(page, title, [ft.Text(text, color=theme.tokens()["text"], size=18, weight=ft.FontWeight.W_600),
                                 ft.Container(height=4)],
                   [BrutalButton("Отмена", "minimal", on_click=lambda: done(False)),
                    BrutalButton(ok_label, "danger" if danger else "primary",
@@ -67,7 +67,7 @@ def confirm(page: ft.Page, title: str, text: str, on_result: Callable[[bool], No
 
 def warn(page: ft.Page, title: str, text: str) -> None:
     """Предупреждение с одной кнопкой «Понятно» (замена common.warn)."""
-    dlg = _dialog(page, title, [ft.Text(text, color=theme.tokens()["text"], size=16),
+    dlg = _dialog(page, title, [ft.Text(text, color=theme.tokens()["text"], size=18, weight=ft.FontWeight.W_600),
                                 ft.Container(height=4)],
                   [BrutalButton("Понятно", "primary", on_click=lambda: _close(page))], width=420)
     page.show_dialog(dlg)
@@ -100,7 +100,7 @@ def phrase_dialog(page: ft.Page, on_phrase: Callable[[str], None]) -> None:
     body = [
         label("ОБЩАЯ СЕКРЕТНАЯ ФРАЗА"), fld,
         ft.Text("Из фразы выводится ключ (PAKE/CPace) и room_id. "
-                "Сервер не видит ни фразу, ни текст.", style=theme.mono(13, color=t["text3"])),
+                "Сервер не видит ни фразу, ни текст.", style=theme.mono(color=t["text2"])),
         ft.Container(height=4),
         warn_box("Передайте фразу собеседнику только по защищённому каналу. "
                  "Неверная фраза или MITM — соединение разрывается с предупреждением."),
