@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force $work | Out-Null
 python -m pip install -q "./core[webrtc]" ./desktop pyinstaller
 Invoke-WebRequest https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-windows.zip -OutFile "$work\flet.zip"
 Expand-Archive -Force "$work\flet.zip" $work
-Invoke-WebRequest https://github.com/jedisct1/libsodium/releases/download/1.0.20-RELEASE/libsodium-1.0.20-stable-msvc.zip -OutFile "$work\sodium.zip"
+Invoke-WebRequest https://github.com/jedisct1/libsodium/releases/download/1.0.20-RELEASE/libsodium-1.0.20-msvc.zip -OutFile "$work\sodium.zip"
 Expand-Archive -Force "$work\sodium.zip" "$work\sodium"
 $sodium = Get-ChildItem -Recurse "$work\sodium" -Filter libsodium.dll | Where-Object FullName -Match 'x64\\Release\\v143\\dynamic' | Select-Object -First 1
 

@@ -12,7 +12,7 @@ UBUNTU=http://archive.ubuntu.com/ubuntu/pool
 DEBS=(
     main/libs/libsodium/libsodium23_1.0.18-1build2_amd64.deb
     universe/p/portaudio19/libportaudio2_19.6.0-1.1_amd64.deb
-    universe/j/jackd2/libjack-jackd2-0_1.9.20~dfsg-1_amd64.deb # без него PortAudio не загрузится
+    main/j/jackd2/libjack-jackd2-0_1.9.20~dfsg-1_amd64.deb # без него PortAudio не загрузится
     main/d/db5.3/libdb5.3_5.3.28+dfsg1-0.8ubuntu3_amd64.deb    # нужен libjack
     main/libs/libsecret/libsecret-1-0_0.20.5-2_amd64.deb       # нужен окну Flet, в KDE его может не быть
 )
@@ -28,25 +28,29 @@ mkdir -p "$cache" "$dir/usr/lib" "$dir/usr/app" "$work/deb"
 run=(); [ ! -e /etc/NIXOS ] || run=(steam-run)
 
 get() {
-    local file="$cache/${1##*/}"
+    local file="$cache/${1##*/}" tries=0 code
     if [ ! -f "$file" ]; then
         until curl -fL --no-progress-meter -C - --max-time 120 -o "$file.part" "$1"; do
-            [ $((tries += 1)) -lt 60 ] || exit 1
+            code=$?
+            [ $code != 22 ] && [ $((tries += 1)) -lt 60 ] || { echo "не скачалось: $1" >&2; exit 1; }
             sleep 1
         done
         mv "$file.part" "$file"
     fi
     echo "$file"
 }
-tries=0
 
-tar xzf "$(get "$PYTHON")" -C "$dir/usr"
+python="$(get "$PYTHON")"
+flet="$(get "$FLET")"
+runtime="$(get "$RUNTIME")"
+tar xzf "$python" -C "$dir/usr"
 py="$dir/usr/python/bin/python3"
 "${run[@]}" "$py" -m pip install -q --disable-pip-version-check --no-warn-script-location --retries 20 --timeout 60 "$root/core[webrtc]" "$root/desktop"
 rm -rf "$dir"/usr/python/{include,share} "$dir"/usr/python/lib/python3.13/{test,idlelib,ensurepip,site-packages/pip}
 
 for d in "${DEBS[@]}"; do
-    data="$(python3 - "$(get "$UBUNTU/$d")" "$work" <<'END'
+    deb="$(get "$UBUNTU/$d")"
+    data="$(python3 - "$deb" "$work" <<'END'
 import os, sys
 d = open(sys.argv[1], "rb").read()
 i = 8
@@ -64,7 +68,7 @@ END
 done
 cp -P "$work"/deb/usr/lib/x86_64-linux-gnu/*.so* "$dir/usr/lib/"
 
-tar xzf "$(get "$FLET")" -C "$dir/usr/app"
+tar xzf "$flet" -C "$dir/usr/app"
 # Чтобы система узнавала окно как МЫС, а не Flet: имя той же длины, файл не ломается
 sed -i "s/com\.appveyor\.flet/$APP/g" "$dir/usr/app/flet/flet"
 grep -q "$APP" "$dir/usr/app/flet/flet"
@@ -103,6 +107,6 @@ assert os.path.isfile(certifi.where()) and os.path.isfile(launcher.HERE + "/flet
 END
 
 mksquashfs "$dir" "$work/app.sqfs" -root-owned -noappend -comp zstd -quiet >/dev/null
-cat "$(get "$RUNTIME")" "$work/app.sqfs" > "$out"
+cat "$runtime" "$work/app.sqfs" > "$out"
 chmod +x "$out"
 ls -lh "$out"
