@@ -12,6 +12,9 @@ import secrets
 import keyring
 from keyring.errors import KeyringError
 
+from mys_desktop.controller import AppController
+from mys_storage import VaultLocked, WrongPassword
+
 log = logging.getLogger(__name__)
 SERVICE = "МЫС"
 
@@ -43,3 +46,20 @@ def forget(vault_path: str) -> None:
 
 def new_key() -> str:
     return secrets.token_urlsafe(32)
+
+
+def open_vault(vault: AppController) -> bool:
+    """Открыть хранилище ключом из системы; False — нужен мастер-пароль."""
+    key = load(vault.path)
+    if not vault.vault_exists():
+        key = new_key()
+        if not save(vault.path, key):
+            return False
+        vault.create_vault(key.encode())
+        return True
+    try:
+        if key:
+            vault.unlock(key.encode())
+        return bool(key)
+    except (WrongPassword, VaultLocked):  # хранилище заменили или вернули из копии
+        return False

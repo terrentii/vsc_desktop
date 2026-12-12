@@ -44,5 +44,5 @@ if sys.platform == "linux":
             pass
 
 if __name__ == "__main__":
-    from mys_desktop.app import main
+    from mys_desktop.__main__ import main
     main()

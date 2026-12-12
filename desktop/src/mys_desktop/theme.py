@@ -8,7 +8,6 @@ import flet as ft
 
 from mys_desktop import tokens as palette
 
-
 THEMES = {"dark": palette.DARK, "light": palette.LIGHT}
 
 ASSETS_DIR = os.environ.get("FLET_ASSETS_DIR") or os.path.join(os.path.dirname(__file__), "..", "..", "assets")

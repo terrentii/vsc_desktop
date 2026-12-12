@@ -16,7 +16,7 @@ class AppController:
         self._kdf = kdf_params
         self.vault: Vault | None = None
         # p2p_factory(vault, *, on_message, on_state_change, on_error): служба запускается при первом обращении
-        self._p2p_factory = p2p_factory
+        self.p2p_factory = p2p_factory
         self._service = None
         self._observers: list[dict] = []
 
@@ -87,9 +87,9 @@ class AppController:
 
     def _ensure_p2p(self):
         if self._service is None:
-            if self._p2p_factory is None:
+            if self.p2p_factory is None:
                 raise RuntimeError("P2P-сервис не сконфигурирован")
-            self._service = self._p2p_factory(
+            self._service = self.p2p_factory(
                 self.vault,
                 on_message=lambda cid, _body: self._notify("message", cid),
                 on_state_change=lambda cid, state: self._notify("state", cid, state),

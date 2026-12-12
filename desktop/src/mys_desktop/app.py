@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 import flet as ft
@@ -12,11 +13,11 @@ import flet as ft
 from mys_centralized import account
 from mys_centralized.models import Session
 from mys_decentralized import P2PService
-from mys_storage import VaultLocked, WrongPassword
+from mys_storage import WrongPassword
 
-from mys_desktop import keystore, prefs, theme
+from mys_desktop import keystore
 from mys_desktop.api import SERVER, Api, ApiError
-from mys_desktop.center import Center
+from mys_desktop.center import Center, load
 from mys_desktop.controller import AppController
 from mys_desktop.p2p import P2P
 from mys_desktop.panels import LoginView, _actions, _labelled
@@ -64,10 +65,34 @@ def _p2p_factory(vault, *, on_message, on_state_change, on_error):
 OPENS = "central.opens"  # сколько раз открывали каждый чат
 
 
+@dataclass
+class Ready:
+    """Что успели до появления окна."""
+    vault: AppController
+    opened: bool
+    api: Api | None = None
+    first: asyncio.Task | None = None
+
+
+def prepare(vault: AppController, opened: bool) -> Ready:
+    vault.p2p_factory = _p2p_factory
+    ready = Ready(vault, opened)
+    if opened and (token := _token(vault)):
+        ready.api = Api(token=token)
+        ready.first = asyncio.create_task(load(ready.api))
+        ready.first.add_done_callback(lambda t: t.cancelled() or t.exception())  # ошибку покажет Center
+    return ready
+
+
+def _token(vault: AppController) -> str | None:
+    s = account.load_session(vault.vault)
+    return s.token if s and s.server_url.rstrip("/") == SERVER else None
+
+
 class App:
-    def __init__(self, page: ft.Page, controller: AppController | None = None):
-        self.page, self.ui = page, Ui(page)
-        self.vault = controller or AppController(p2p_factory=_p2p_factory)
+    def __init__(self, page: ft.Page, ready: Ready):
+        self.page, self.ui, self._ready = page, Ui(page), ready
+        self.vault = ready.vault
         self.path = self.vault.path
         self.center: Center | None = None
         self.p2p: P2P | None = None
@@ -84,22 +109,15 @@ class App:
             self.ui.screen.content = ft.Column([self.ui.bar("МЫС"), ctl], spacing=0) if bar else ctl
         self.page.on_keyboard_event = on_key
         await self.ui.change(swap, shift)
+        if not self.page.window.visible:
+            self.page.window.visible = True
+            self.page.update()
 
     # Хранилище
 
     async def start(self) -> None:
-        key = await asyncio.to_thread(keystore.load, self.path)
-        if not self.vault.vault_exists():
-            key = keystore.new_key()
-            if await asyncio.to_thread(keystore.save, self.path, key):
-                await asyncio.to_thread(self.vault.create_vault, key.encode())
-                return await self.opened()
-        elif key:
-            try:
-                await asyncio.to_thread(self.vault.unlock, key.encode())
-                return await self.opened()
-            except (WrongPassword, VaultLocked):
-                pass  # хранилище заменили или вернули из копии — спросим пароль
+        if self._ready.opened:
+            return await self.opened()
         await self._show(UnlockView(self.ui, self.vault, self._unlocked).ctl, bar=True)
 
     async def _unlocked(self, password: str, remember: bool) -> None:
@@ -155,9 +173,8 @@ class App:
     # Вход
 
     async def opened(self) -> None:
-        s = account.load_session(self.vault.vault)
-        if s and s.server_url.rstrip("/") == SERVER:
-            await self._enter(s.token)
+        if token := _token(self.vault):
+            await self._enter(token)
         else:
             await self._login()
 
@@ -169,7 +186,8 @@ class App:
         await self._enter(out["token"])
 
     async def _enter(self, token: str) -> None:
-        self.center = Center(self.ui, Api(token=token), on_logout=self._logout, open_p2p=self.open_p2p, vault_panel=self.vault_panel,
+        api, first, self._ready.api, self._ready.first = self._ready.api or Api(token=token), self._ready.first, None, None
+        self.center = Center(self.ui, api, first, on_logout=self._logout, open_p2p=self.open_p2p, vault_panel=self.vault_panel,
                              opens={int(k): n for k, n in json.loads(self.vault.vault.settings.get(OPENS) or b"{}").items()},
                              save_opens=lambda opens: self.vault.vault.settings.set(OPENS, json.dumps(opens).encode()))
         await self._show(self.center.ctl, self.center.on_key)
@@ -255,26 +273,3 @@ def _edges(page: ft.Page) -> list[ft.Control]:
             await page.window.start_resizing(side)
         return ft.GestureDetector(ft.Container(), mouse_cursor=cursor, on_pan_down=pull, **place)
     return [strip(*s) for s in spots]
-
-
-async def build(page: ft.Page, controller: AppController | None = None) -> App:
-    theme.set_mode(prefs.load_theme())
-    theme.apply(page)
-    page.title = "МЫС"
-    if not page.web:
-        await page.window.wait_until_ready_to_show()  # раньше размер окна не применяется
-    page.window.title_bar_hidden = page.window.title_bar_buttons_hidden = True
-    if page.platform == ft.PagePlatform.LINUX:
-        page.window.frameless = True  # иначе GNOME рисует вокруг свою тень и рамку с прямыми углами
-    page.update()
-    await asyncio.sleep(0.1)  # размер задаём, когда рамки уже нет, иначе её высота к нему прибавится
-    page.window.width, page.window.height = 1180, 760
-    page.window.min_width, page.window.min_height = 900, 560
-    page.window.icon = theme.ICON
-    app = App(page, controller)
-    await app.start()
-    return app
-
-
-def main() -> None:
-    ft.run(build, assets_dir=theme.ASSETS_DIR)

@@ -21,10 +21,15 @@ ABOUT = "https://about.soufos.ru"
 CACHE = 96 * 2 ** 20  # картинки держим только в памяти: на диск переписка без шифрования не попадает
 
 
+async def load(api: Api) -> tuple[dict, list[dict]]:
+    who, rooms = await asyncio.gather(api("GET", "/me"), api("GET", "/rooms"))
+    return who, rooms["rooms"]
+
+
 class Center:
     """Состояние, общее для списка, чата и окон."""
 
-    def __init__(self, ui: Ui, api: Api, *, on_logout: Callable, open_p2p: Callable, vault_panel: Callable, opens: dict[int, int], save_opens: Callable):
+    def __init__(self, ui: Ui, api: Api, first: asyncio.Task | None = None, *, on_logout: Callable, open_p2p: Callable, vault_panel: Callable, opens: dict[int, int], save_opens: Callable):
         self.ui, self.api, self.page = ui, api, ui.page
         self.on_logout, self.open_p2p, self.vault_panel = on_logout, open_p2p, vault_panel
         self.me, self.name, self.avatar = "", None, 0
@@ -46,16 +51,23 @@ class Center:
         self._query = 0
         self.ctl = ft.Container(expand=True)
         self.chat = Chat(self)
+        if first and first.done() and not first.exception():
+            self._greet(*first.result())
+        self._first = first
         self._build()
 
     # Запуск
 
+    def _greet(self, who: dict, rooms: list[dict]) -> None:
+        self.me, self.name, self.avatar = who["login"], who["name"], who["avatar_rev"]
+        self.rooms = {r["id"]: r for r in rooms}
+
     async def start(self) -> None:
-        who = await self.api("GET", "/me")
-        self.me = who["login"]
-        self.name, self.avatar = who["name"], who["avatar_rev"]
-        await self.load_rooms()
-        self.draw_badge()
+        first, self._first = self._first, None
+        if not self.me:
+            self._greet(*await (first or load(self.api)))
+            self.draw_list()
+            self.draw_badge()
         if self.current is None:
             self.chat.rebuild()
         self.spawn(self._listen())
