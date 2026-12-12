@@ -12,3 +12,5 @@ $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
 $image.Save("$((Get-Location).Path)\dist\windows.png")
 Get-Process MYS, flet | Select-Object Name, Id, MainWindowTitle | Format-Table
 if (-not (Test-Path "$HOME\.local\share\mys\vault.db")) { throw "хранилище не создано" }
+if (Get-Process flet | Where-Object MainWindowTitle -like "*ошибка*") { throw "приложение не запустилось, см. снимок экрана" }
+if (-not (Get-Process flet | Where-Object MainWindowTitle -like "МЫС*")) { throw "окна МЫСа нет" }

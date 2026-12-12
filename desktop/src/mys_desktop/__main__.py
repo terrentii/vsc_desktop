@@ -1,7 +1,6 @@
 """Точка входа. Окно поднимается дольше всего, поэтому его запускаем первым, а остальное грузим тем временем."""
 
 import asyncio
-import importlib
 
 import flet as ft
 
@@ -14,9 +13,14 @@ def _vault():
     return vault, keystore.open_vault(vault)
 
 
+def _app():
+    from mys_desktop import app  # обычный импорт, а не importlib: иначе PyInstaller не положит модуль в сборку
+    return app
+
+
 async def _prepare():
     opening = asyncio.create_task(asyncio.to_thread(_vault))
-    app = await asyncio.to_thread(importlib.import_module, "mys_desktop.app")
+    app = await asyncio.to_thread(_app)
     return app, app.prepare(*await opening)
 
 
@@ -46,6 +50,7 @@ async def run() -> None:
             app, ready = await preparing
             await app.App(page, ready).start()
         except Exception:
+            page.title = "МЫС: ошибка запуска"  # по заголовку это замечает проверка сборки
             page.window.visible = True  # с ошибкой окно тоже должно показаться, а не остаться скрытым процессом
             page.update()
             raise
