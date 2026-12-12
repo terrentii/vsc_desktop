@@ -14,7 +14,11 @@ DEBS=(
     universe/p/portaudio19/libportaudio2_19.6.0-1.1_amd64.deb
     main/j/jackd2/libjack-jackd2-0_1.9.20~dfsg-1_amd64.deb # без него PortAudio не загрузится
     main/d/db5.3/libdb5.3_5.3.28+dfsg1-0.8ubuntu3_amd64.deb    # нужен libjack
-    main/libs/libsecret/libsecret-1-0_0.20.5-2_amd64.deb       # нужен окну Flet, в KDE его может не быть
+    # Нужны окну Flet, но стоят не в каждой системе
+    main/libe/libepoxy/libepoxy0_1.5.10-1_amd64.deb
+    main/libs/libsecret/libsecret-1-0_0.20.5-2_amd64.deb
+    main/libg/libgcrypt20/libgcrypt20_1.9.4-3ubuntu3_amd64.deb
+    main/libg/libgpg-error/libgpg-error0_1.43-3_amd64.deb
 )
 APP=ru.soufos.mys.app
 
@@ -66,7 +70,7 @@ END
 )"
     tar xf "$data" -C "$work/deb"
 done
-cp -P "$work"/deb/usr/lib/x86_64-linux-gnu/*.so* "$dir/usr/lib/"
+find "$work/deb" -name "*.so*" ! -type d -exec cp -P {} "$dir/usr/lib/" \;
 
 tar xzf "$flet" -C "$dir/usr/app"
 # Чтобы система узнавала окно как МЫС, а не Flet: имя той же длины, файл не ломается
