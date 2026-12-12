@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=МЫС
+Comment=Мессенджер
+Exec=mys
+Icon=ru.soufos.mys.app
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupWMClass=ru.soufos.mys.app

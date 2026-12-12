@@ -1,0 +1,22 @@
+[project]
+name = "mys-core"
+version = "1.0.0"
+description = "МЫС: протоколы, шифрование и хранилище, общие для клиентов"
+requires-python = ">=3.13"
+# Ещё нужен системный libsodium 1.0.18+ с ristretto255
+dependencies = ["cryptography>=42", "argon2-cffi>=23.1", "sqlcipher3-binary>=0.6; sys_platform == 'linux'", "sqlcipher3>=0.6.2; sys_platform != 'linux'", "websockets>=13", "httpx>=0.28"]
+
+[project.optional-dependencies]
+webrtc = ["aiortc>=1.9"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+markers = ["e2e_server: нужен поднятый локальный сервер"]
