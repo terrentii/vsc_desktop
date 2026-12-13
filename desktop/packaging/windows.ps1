@@ -13,6 +13,11 @@ Expand-Archive -Force "$work\sodium.zip" "$work\sodium"
 $sodium = Get-ChildItem -Recurse "$work\sodium" -Filter libsodium.dll | Where-Object FullName -Match 'x64\\Release\\v143\\dynamic' | Select-Object -First 1
 
 $root = (Get-Location).Path
+
+$env:MYS_LIBSODIUM = $sodium.FullName
+python -c "from mys_crypto.login import Initiator, Responder; a = Initiator(b'prs'); b = Responder(b'prs', a.hs1); hs3, res = a.finish(b.hs2); assert res == b.finish(hs3)"
+if ($LASTEXITCODE) { throw "вход P2P не работает" }
+
 pyinstaller --noconfirm --clean --windowed --name MYS --icon "$root\desktop\assets\mys.ico" `
     --distpath dist --workpath "$work\build" --specpath $work `
     --add-data "$root\$work\flet;flet" --add-data "$root\desktop\assets;assets" --add-binary "$($sodium.FullName);." `
