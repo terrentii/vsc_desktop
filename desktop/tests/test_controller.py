@@ -55,7 +55,6 @@ class _FakeP2PService:
         self.stopped: list[int] = []
         self.resolved: list[str] = []
         self.reconnected: list[tuple[int, float | None]] = []
-        self.started: list[tuple[str, float | None]] = []
         self.reconnect_error: Exception | None = None
 
     def has_session(self, conversation_id: int) -> bool:
@@ -69,10 +68,6 @@ class _FakeP2PService:
 
     def resolve_conversation(self, phrase: str) -> int:
         self.resolved.append(phrase)
-        return 999
-
-    def start_session(self, phrase: str, *, timeout=None) -> int:
-        self.started.append((phrase, timeout))
         return 999
 
     def reconnect(self, conversation_id: int, *, timeout=None) -> None:
@@ -97,20 +92,19 @@ def test_send_file_routes_through_active_session(tmp_path):
 
 
 def test_delete_conversation_removes_everything(tmp_path):
-    from mys_crypto import primitives, ratchet
+    from mys_crypto.login import Memory
 
     c = _controller(tmp_path)
     c.create_vault(b"pw")
     conv = c.vault.conversations.add(mode=MODE, title="p2p")
     c.vault.messages.add(conv, direction="out", body="привет".encode(), status="sent")
-    _priv, pub = primitives.generate_x25519_keypair()
-    c.vault.ratchet.save_state(conv, ratchet.ratchet_init_alice(b"k" * 32, pub))
+    c.vault.peer_memory.save(conv, Memory(b"1" * 32))
 
     c.delete_conversation(conv)
 
     assert c.vault.conversations.get(conv) is None
     assert c.vault.messages.list(conv) == []
-    assert c.vault.ratchet.load_state(conv) is None
+    assert c.vault.peer_memory.load(conv) == Memory()
     c.lock()
 
 

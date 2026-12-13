@@ -6,8 +6,7 @@
 1. **Многосообщенческий двунаправленный диалог** — несколько сообщений в обе
    стороны, порядок и расшифровка гарантированы, vault персистирует историю.
 2. **Реконнект на уровне сервиса** — один P2PService перезапускается на том же
-   vault; ratchet-состояние переживает рестарт и последующий обмен расшифровывается
-   корректно.
+   vault; стороны узнают друг друга по памяти и обмен продолжается с новыми ключами.
 """
 
 import asyncio
@@ -129,31 +128,10 @@ async def test_multimessage_bidirectional_dialog(tmp_path):
         await server.stop()
 
 
-# Тест 2: Реконнект на уровне сервиса — ratchet переживает рестарт
+# Тест 2: реконнект на уровне сервиса
 
-async def test_service_level_reconnect_ratchet_continues(tmp_path):
-    """Реконнект одного P2PService на том же vault не ломает ratchet.
-
-    Сценарий:
-    1. sa и sb устанавливают сессию и обмениваются сообщением.
-    2. sb останавливается (P2PService.stop). Vault sb на диске сохранил
-       ratchet-состояние.
-    3. Создаём sb_new — новый P2PService на ТОМ ЖЕ файле vault (с тем же паролем).
-    4. sa и sb_new повторно входят в rendezvous-сессию с той же фразой.
-       Rendezvous снова выдаёт роли; open_session() видит существующее
-       ratchet-состояние в vault sb_new и продолжает с него (не пересеивает).
-    5. Стороны обмениваются сообщениями. Они расшифровываются — ratchet выжил.
-
-    Примечание о семантике: open_session() использует seed_state только когда в
-    vault нет сохранённого состояния для данного conversation_id. После первого
-    обмена состояние есть → на реконнекте именно оно используется автоматически
-    (см. session.py::open_session). Поэтому тест проверяет реальный механизм
-    реконнекта, а не повторную инициализацию ratchet.
-
-    Покрытие сессионного уровня (InMemoryTransport) есть в test_session.py::
-    test_session_resumes_ratchet_after_reconnect; данный тест покрывает
-    полный стек через P2PService + реальный rendezvous.
-    """
+async def test_service_level_reconnect(tmp_path):
+    """Оба приложения перезапустились на тех же хранилищах: вход заново, собеседник узнан."""
     server, url = await _start_server()
 
     db_a = str(tmp_path / "a.db")
@@ -223,8 +201,6 @@ async def test_service_level_reconnect_ratchet_continues(tmp_path):
         resp_new.start()
 
         # Шаг 4: оба пира снова входят в rendezvous с той же фразой.
-        # Стороны согласовывают новый канал; open_session() у ответчика
-        # видит сохранённое ratchet-состояние и продолжает с него.
         recv_init_new: list[bytes] = []
 
         # Перезапускаем инициатора тоже, чтобы обе стороны вошли заново
@@ -254,6 +230,11 @@ async def test_service_level_reconnect_ratchet_continues(tmp_path):
                 asyncio.to_thread(init_new.start_session, phrase),
                 asyncio.to_thread(resp_new.start_session, phrase),
             )
+
+        assert init_new.role_of(conv_init_new) is not None and not init_new._unconfirmed
+        # Узнали друг друга: у обоих два общих секрета, последний и предыдущий
+        mem_i, mem_r = init_vault_new.peer_memory.load(conv_init_new), resp_vault_new.peer_memory.load(conv_resp_new)
+        assert mem_i == mem_r and mem_i.rs2 is not None
 
         # Шаг 5: обмен после реконнекта
         # Снова определяем роли в новой паре

@@ -2,7 +2,7 @@
 
 Транспорт ничего не знает о шифровании — он переносит
 непрозрачные ``bytes`` (готовые wire-сообщения из :mod:`.protocol`) от одного
-пира к другому. Слои ``handshake``/``session`` кладут поверх CPace/ratchet/AEAD.
+пира к другому. Шифруют слои выше: ``login`` и ``session``.
 
 Здесь: ABC ``Transport``, in-memory дуплекс для тестов, ``RelayTransport``
 (путь через rendezvous-сервер по WebSocket). Прямой канал — WebRTC

@@ -1,3 +1,4 @@
+from mys_crypto.login import Memory
 from mys_crypto.secure import SecureBytes
 from mys_storage import kdf
 
@@ -82,16 +83,15 @@ def test_messages_lazy_image_backfilled_via_set_body(tmp_path):
     v.close()
 
 
-def test_ratchet_repo_delete(tmp_path):
-    from mys_crypto import primitives, ratchet
-
+def test_peer_memory_round_trip(tmp_path):
     v = _vault(tmp_path)
     conv = v.conversations.add(mode="decentralized")
-    _priv, pub = primitives.generate_x25519_keypair()
-    v.ratchet.save_state(conv, ratchet.ratchet_init_alice(b"k" * 32, pub))
-    assert v.ratchet.load_state(conv) is not None
-    v.ratchet.delete(conv)
-    assert v.ratchet.load_state(conv) is None
+    assert v.peer_memory.load(conv) == Memory()
+    v.peer_memory.save(conv, Memory(b"1" * 32))
+    v.peer_memory.save(conv, Memory(b"2" * 32, b"1" * 32))
+    assert v.peer_memory.load(conv) == Memory(b"2" * 32, b"1" * 32)
+    v.peer_memory.delete(conv)
+    assert v.peer_memory.load(conv) == Memory()
     v.close()
 
 
@@ -103,10 +103,11 @@ def test_conversation_rename(tmp_path):
     v.close()
 
 
-def test_conversation_set_prs_round_trip(tmp_path):
+def test_set_channel(tmp_path):
     v = _vault(tmp_path)
-    conv = v.conversations.add(mode="decentralized", room_id=b"room-id")
-    assert v.conversations.get(conv)["p2p_prs"] is None
-    v.conversations.set_prs(conv, b"p" * 32)
-    assert v.conversations.get(conv)["p2p_prs"] == b"p" * 32
+    conv = v.conversations.add(mode="decentralized", room_id=b"old")
+    assert v.conversations.get(conv)["p2p_version"] == 1
+    v.conversations.set_channel(conv, b"new", b"p" * 32)
+    row = v.conversations.get(conv)
+    assert (row["room_id"], row["p2p_prs"], row["p2p_version"]) == (b"new", b"p" * 32, 2)
     v.close()

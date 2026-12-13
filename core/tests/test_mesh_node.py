@@ -4,7 +4,8 @@ import os
 import pytest
 
 from mys_decentralized.errors import TransportError
-from mys_decentralized.handshake import handshake
+from mys_crypto.login import Memory
+from mys_decentralized.login import login
 from mys_decentralized.protocol import Role
 from mys_decentralized.transport import Transport
 from mys_mesh import packet as P
@@ -65,9 +66,9 @@ async def test_chain_finds_and_handshakes():
     try:
         (ra, ta), (rb, tb) = await asyncio.gather(nodes[0].find(KEY, 10), nodes[-1].find(KEY, 10))
         assert {ra, rb} == {MeshRole.INITIATOR, MeshRole.RESPONDER}
-        ha, hb = await asyncio.gather(handshake(Adapter(ta), PRS, Role(int(ra))),
-                                      handshake(Adapter(tb), PRS, Role(int(rb))))
-        assert ha.sk == hb.sk
+        ha, hb = await asyncio.gather(login(Adapter(ta), PRS, Role(int(ra)), Memory(), set()),
+                                      login(Adapter(tb), PRS, Role(int(rb)), Memory(), set()))
+        assert ha == hb
         await ta.send(b"privet")
         assert await tb.recv() == b"privet"
         await tb.send(b"otvet")

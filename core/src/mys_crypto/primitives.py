@@ -32,10 +32,7 @@ def x25519_shared(private_bytes: bytes, peer_public_bytes: bytes) -> bytes:
 
 
 def x25519_keypair_from_seed(seed: bytes) -> tuple[bytes, bytes]:
-    """Детерминированная X25519-пара из 32-байтового seed.
-
-    Нужна хендшейку: обе стороны выводят один и тот же стартовый DH-ключ Боба из
-    общего ISK, без лишних раундов (см. mys_decentralized.handshake)."""
+    """Пара X25519 из зерна: после входа обе стороны знают первый ключ отвечающего без лишнего обмена."""
     priv = X25519PrivateKey.from_private_bytes(seed)
     priv_bytes = priv.private_bytes(_RAW, _PRIV_RAW, _NOENC)
     pub_bytes = priv.public_key().public_bytes(_RAW, _PUB_RAW)

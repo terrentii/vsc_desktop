@@ -2,14 +2,15 @@
 
 import asyncio
 import hashlib
+import os
 
 import pytest
 
-from mys_crypto.primitives import generate_x25519_keypair
-from mys_crypto.ratchet import ratchet_init_alice, ratchet_init_bob
+from mys_crypto.pqratchet import Ratchet
 from mys_decentralized import filetransfer as ft
+from mys_decentralized import session as session_module
 from mys_decentralized.protocol import Data, encode_message
-from mys_decentralized.session import open_session
+from mys_decentralized.session import Session
 from mys_decentralized.transport import InMemoryTransport, Transport
 from mys_storage import create_vault
 
@@ -34,9 +35,9 @@ def _two_vaults(tmp_path):
     return av, ca, bv, cb
 
 
-def _seed_states(sk: bytes):
-    bob_priv, bob_pub = generate_x25519_keypair()
-    return ratchet_init_alice(sk, bob_pub), ratchet_init_bob(sk, (bob_priv, bob_pub))
+def _ratchets():
+    seeds = os.urandom(32), os.urandom(32), os.urandom(64)
+    return Ratchet(*seeds, True), Ratchet(*seeds, False)
 
 
 class _Tee(Transport):
@@ -59,14 +60,13 @@ class _Tee(Transport):
 
 async def test_session_roundtrip_preserves_order(tmp_path):
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
     got_b: list[bytes] = []
     got_a: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state, on_message=got_a.append)
-    sb = open_session(bv, cb, tb, sk, b_state, on_message=got_b.append)
+    sa = Session(ta, a_state, av, ca, on_message=got_a.append)
+    sb = Session(tb, b_state, bv, cb, on_message=got_b.append)
     sa.start()
     sb.start()
 
@@ -89,13 +89,12 @@ async def test_responder_queues_outgoing_until_primed(tmp_path):
     """RESPONDER (cks=None) не может слать первым: исходящее ждёт в очереди как
     pending и уходит, как только INITIATOR пришлёт prime."""
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
     got_a: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state, on_message=got_a.append)  # INITIATOR
-    sb = open_session(bv, cb, tb, sk, b_state)                           # RESPONDER
+    sa = Session(ta, a_state, av, ca, on_message=got_a.append)  # INITIATOR
+    sb = Session(tb, b_state, bv, cb)                           # RESPONDER
     sa.start()
     sb.start()
 
@@ -118,48 +117,57 @@ async def test_responder_queues_outgoing_until_primed(tmp_path):
     await sb.close()
 
 
-async def test_session_resumes_ratchet_after_reconnect(tmp_path):
+async def test_stranger_waits_for_the_answer(tmp_path):
+    """Собеседника не узнали: пришедшее не видно, своё не уходит, пока человек не ответил."""
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
-
+    a_state, b_state = _ratchets()
     ta, tb = InMemoryTransport.connected_pair()
-    got_b: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state, on_message=got_b.append)
+    got_a, got_b, signals = [], [], []
+    sa = Session(ta, a_state, av, ca, on_message=got_a.append)
+    sb = Session(tb, b_state, bv, cb, on_message=got_b.append, on_signal=signals.append, trusted=False)
     sa.start()
     sb.start()
-    await sa.send("before-reconnect")
-    await _wait_for(lambda: got_b == [b"before-reconnect"])
+    await sa.send("раз")
+    await sa.send_signal("offer")
+    await sa.send("два")
+    await sb.send("ответ")
+    await asyncio.sleep(0.05)
+    assert got_a == got_b == signals == [] and not sb.can_send
+    assert [(m["direction"], m["status"]) for m in bv.messages.list(cb)] == [("out", "pending")]
+
+    await sb.approve()
+    assert got_b == ["раз".encode(), "два".encode()] and signals == ["offer"]
+    await _wait_for(lambda: got_a == ["ответ".encode()])
+    await sa.send("три")
+    await _wait_for(lambda: len(got_b) == 3)
     await sa.close()
     await sb.close()
 
-    # Реконнект: новые транспорты, та же беседа. seed-состояния заведомо «битые» —
-    # сессия обязана взять ratchet из vault, а не пересеять.
-    ta2, tb2 = InMemoryTransport.connected_pair()
-    bogus_a, bogus_b = _seed_states(b"x" * 32)
-    got_b2: list[bytes] = []
-    sa2 = open_session(av, ca, ta2, sk, bogus_a)
-    sb2 = open_session(bv, cb, tb2, sk, bogus_b, on_message=got_b2.append)
-    sa2.start()
-    sb2.start()
-    await sa2.send("after-reconnect")
-    await _wait_for(lambda: got_b2 == [b"after-reconnect"])
 
-    await sa2.close()
-    await sb2.close()
+async def test_stranger_cannot_fill_memory(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "MAX_HELD", 20_000)
+    av, ca, bv, cb = _two_vaults(tmp_path)
+    a_state, b_state = _ratchets()
+    ta, tb = InMemoryTransport.connected_pair()
+    gone = []
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb, on_disconnect=lambda: gone.append(True), trusted=False)
+    sb.start()
+    for _ in range(9):
+        await sa.send("x")
+    await _wait_for(lambda: gone == [True])
+    await sa.close()
 
 
 async def test_corrupted_and_replayed_data_dropped(tmp_path):
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta_inner, tb = InMemoryTransport.connected_pair()
     ta = _Tee(ta_inner)
     got_b: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state, on_message=got_b.append)
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb, on_message=got_b.append)
     sa.start()
     sb.start()
 
@@ -189,13 +197,12 @@ async def test_corrupted_and_replayed_data_dropped(tmp_path):
 async def test_session_send_file_roundtrip_reassembles(tmp_path, monkeypatch):
     monkeypatch.setattr(ft, "CHUNK_SIZE", 16)  # маленькие чанки для скорости теста
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
     got_b: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state, on_message=got_b.append)
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb, on_message=got_b.append)
     sa.start()
     sb.start()
 
@@ -219,13 +226,12 @@ async def test_session_send_file_roundtrip_reassembles(tmp_path, monkeypatch):
 async def test_session_send_file_out_of_order_chunks_reassemble(tmp_path, monkeypatch):
     monkeypatch.setattr(ft, "CHUNK_SIZE", 8)
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
     got_b: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state, on_message=got_b.append)
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb, on_message=got_b.append)
     sa.start()
     sb.start()
 
@@ -245,7 +251,6 @@ async def test_session_send_file_out_of_order_chunks_reassemble(tmp_path, monkey
             await sa._seal_and_send(payload)
         meta_payload = bytes([ft.KIND_FILE_META]) + ft.encode_file_meta(meta)
         await sa._seal_and_send(meta_payload)
-        sa._vault.ratchet.save_state(sa._conv, sa._state)
 
     await _wait_for(lambda: got_b == [data])
     rows = bv.messages.list(cb)
@@ -258,13 +263,12 @@ async def test_session_send_file_out_of_order_chunks_reassemble(tmp_path, monkey
 async def test_session_send_file_bad_checksum_dropped(tmp_path, monkeypatch):
     monkeypatch.setattr(ft, "CHUNK_SIZE", 8)
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
     got_b: list[bytes] = []
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state, on_message=got_b.append)
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb, on_message=got_b.append)
     sa.start()
     sb.start()
 
@@ -283,7 +287,6 @@ async def test_session_send_file_bad_checksum_dropped(tmp_path, monkeypatch):
             fc = ft.FileChunk(transfer_id=meta.transfer_id, index=idx, data=chunk)
             payload = bytes([ft.KIND_FILE_CHUNK]) + ft.encode_file_chunk(fc)
             await sa._seal_and_send(payload)
-        sa._vault.ratchet.save_state(sa._conv, sa._state)
 
     await asyncio.sleep(0.05)
     assert got_b == []
@@ -299,12 +302,11 @@ async def test_session_send_file_bad_checksum_dropped(tmp_path, monkeypatch):
 
 async def test_send_file_raises_when_not_primed(tmp_path):
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
-    sa = open_session(av, ca, ta, sk, a_state)  # INITIATOR
-    sb = open_session(bv, cb, tb, sk, b_state)  # RESPONDER
+    sa = Session(ta, a_state, av, ca)  # INITIATOR
+    sb = Session(tb, b_state, bv, cb)  # RESPONDER
     sa.start()
     sb.start()
 
@@ -320,12 +322,11 @@ async def test_send_file_raises_when_not_primed(tmp_path):
 async def test_send_file_rejects_oversized(tmp_path, monkeypatch):
     monkeypatch.setattr(ft, "MAX_FILE_SIZE", 10)
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state)
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb)
     sa.start()
     sb.start()
 
@@ -340,12 +341,11 @@ async def test_send_file_rejects_oversized(tmp_path, monkeypatch):
 async def test_close_clears_pending_files(tmp_path, monkeypatch):
     monkeypatch.setattr(ft, "CHUNK_SIZE", 8)
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    a_state, b_state = _seed_states(sk)
+    a_state, b_state = _ratchets()
 
     ta, tb = InMemoryTransport.connected_pair()
-    sa = open_session(av, ca, ta, sk, a_state)
-    sb = open_session(bv, cb, tb, sk, b_state)
+    sa = Session(ta, a_state, av, ca)
+    sb = Session(tb, b_state, bv, cb)
     sa.start()
     sb.start()
 
@@ -364,7 +364,6 @@ async def test_close_clears_pending_files(tmp_path, monkeypatch):
         fc = ft.FileChunk(transfer_id=meta.transfer_id, index=0, data=chunks[0])
         payload = bytes([ft.KIND_FILE_CHUNK]) + ft.encode_file_chunk(fc)
         await sa._seal_and_send(payload)
-        sa._vault.ratchet.save_state(sa._conv, sa._state)
 
     await asyncio.sleep(0.05)
     assert sb._pending_files != {}
@@ -381,13 +380,11 @@ async def test_on_disconnect_fires_when_transport_closed_by_peer(tmp_path):
     закрытием противоположного конца in-memory пары — «пир пропал») — сессия
     должна вызвать on_disconnect, а не тихо погаснуть."""
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    _a_state, b_state = _seed_states(sk)
+    _a_state, b_state = _ratchets()
     ta, tb = InMemoryTransport.connected_pair()
 
     disconnected = []
-    sb = open_session(
-        bv, cb, tb, sk, b_state, on_disconnect=lambda: disconnected.append(True)
+    sb = Session(tb, b_state, bv, cb, on_disconnect=lambda: disconnected.append(True)
     )
     sb.start()
 
@@ -401,13 +398,11 @@ async def test_on_disconnect_not_fired_on_explicit_close(tmp_path):
     """Штатное закрытие своей же сессии (Session.close()) — это НЕ «пир пропал»,
     on_disconnect звать не нужно (вызывающий код и так знает, что сам закрыл)."""
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    _a_state, b_state = _seed_states(sk)
+    _a_state, b_state = _ratchets()
     _ta, tb = InMemoryTransport.connected_pair()
 
     disconnected = []
-    sb = open_session(
-        bv, cb, tb, sk, b_state, on_disconnect=lambda: disconnected.append(True)
+    sb = Session(tb, b_state, bv, cb, on_disconnect=lambda: disconnected.append(True)
     )
     sb.start()
     await asyncio.sleep(0.02)  # дать recv_loop стартовать
@@ -421,14 +416,13 @@ async def test_on_disconnect_callback_error_does_not_break_recv_loop(tmp_path):
     """Best-effort: если сам колбэк бросает исключение, это не должно ронять
     Session — сессия остаётся в валидном (закрытом) состоянии."""
     av, ca, bv, cb = _two_vaults(tmp_path)
-    sk = b"k" * 32
-    _a_state, b_state = _seed_states(sk)
+    _a_state, b_state = _ratchets()
     ta, tb = InMemoryTransport.connected_pair()
 
     def _boom():
         raise RuntimeError("колбэк сломан")
 
-    sb = open_session(bv, cb, tb, sk, b_state, on_disconnect=_boom)
+    sb = Session(tb, b_state, bv, cb, on_disconnect=_boom)
     sb.start()
 
     await ta.close()

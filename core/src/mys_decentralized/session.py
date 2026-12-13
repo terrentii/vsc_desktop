@@ -1,22 +1,10 @@
-"""Защищённая сессия: Double Ratchet + envelope поверх транспорта, с персистом.
+"""Переписка поверх готового входа: шифрование, файлы, запись в хранилище.
 
-Склейка крипто+сеть+хранилище: транспорт даёт непрозрачные
-кадры, ratchet/envelope (:mod:`mys_crypto`) дают E2E-шифрование, vault
-(:mod:`mys_storage`) хранит сообщения и состояние ratchet per-conversation.
-
-- Отправка: ``DATA{ envelope.seal(...) }`` в транспорт, затем запись исходящего
-  и сохранение состояния ratchet. Содержимое внутри ``seal`` тегируется байтом
-  kind (:mod:`.filetransfer`) — текст или файловые META/CHUNK кадры; формат
-  содержимого, не wire-``MsgType`` (тот не меняется).
-- Приём: ``envelope.open_(...)`` → plaintext, атомарная запись через
-  ``Vault.receive_message`` (сообщение + новое состояние одной транзакцией).
-  Файлы пересобираются в памяти по ``transfer_id`` и персистятся одной строкой
-  только после получения всех чанков и проверки sha256 — промежуточные
-  META/CHUNK кадры лишь двигают и сохраняют ratchet-state (как prime-кадр).
-- Битый/повторённый ``DATA`` отбрасывается (ratchet не двигается), сессия жива.
-- Реконнект: если состояние ratchet для комнаты уже в vault — сессия
-  **возобновляет** его (PAKE на реконнекте лишь заново аутентифицирует пира);
-  первая сессия в комнате сеет ratchet из PAKE.
+- Содержимое внутри шифра помечено байтом kind (:mod:`.filetransfer`): текст, части файла, сигнал WebRTC.
+- Файл собирается в памяти и сохраняется одной записью, когда пришли все части и сошлась sha256.
+- Битое или повторённое сообщение отбрасывается, сессия живёт.
+- Ключи переписки живут только в памяти: новое подключение — новый вход и новые ключи.
+- Если собеседника не узнали по памяти, до ответа человека ничего не уходит, а пришедшее ждёт.
 
 Колбэк ``on_message`` синхронный; в поток интерфейса его переводит вызывающий.
 """
@@ -26,7 +14,7 @@ import hashlib
 import os
 from collections.abc import Callable
 
-from mys_crypto import envelope
+from mys_crypto.pqratchet import DecryptError, Ratchet
 
 from . import filetransfer
 from .errors import TransportError
@@ -35,6 +23,9 @@ from .transport import Transport, spawn
 
 OnMessage = Callable[[bytes], None]
 
+# Сколько байт от неузнанного собеседника ждёт ответа человека: один самый большой файл с запасом
+MAX_HELD = 64 * 1024 * 1024
+
 
 class Session:
     """Двунаправленный E2E-канал над одним транспортом и одной беседой vault."""
@@ -42,14 +33,14 @@ class Session:
     def __init__(
         self,
         transport: Transport,
-        state,
-        transform_key: bytes,
+        ratchet: Ratchet,
         vault,
         conversation_id: int,
         on_message: OnMessage | None = None,
         on_disconnect: Callable[[], None] | None = None,
         on_signal: Callable[[str], None] | None = None,
         on_direct_closed: Callable[[], None] | None = None,
+        trusted: bool = True,
     ):
         self._transport = transport
         # Прямой канал (WebRTC), если открыт: отправка по нему, приём — с обоих.
@@ -59,15 +50,17 @@ class Session:
         self._disconnected = False
         self._on_signal = on_signal
         self._on_direct_closed = on_direct_closed
-        self._state = state
-        self._tk = transform_key
+        self._ratchet = ratchet
+        self._trusted = trusted
+        self._held: list[bytes] = []
+        self._held_size = 0
         self._vault = vault
         self._conv = conversation_id
         self._on_message = on_message
         # Зовётся, только когда транспорт оборвался НЕ через close() (см.
         # _recv_loop) — сигнал «пир пропал», а не штатное закрытие сессии.
         self._on_disconnect = on_disconnect
-        self._lock = asyncio.Lock()  # сериализует доступ к ratchet (send vs recv)
+        self._lock = asyncio.Lock()  # сериализует доступ к ключам (send vs recv)
         self._recv_task: asyncio.Task | None = None
         self._running = False
         # Исходящие, накопленные пока нельзя слать (RESPONDER до первого входящего):
@@ -81,9 +74,16 @@ class Session:
 
     @property
     def can_send(self) -> bool:
-        """Есть ли отправляющая цепочка ratchet (у RESPONDER появляется только
-        после первого принятого сообщения)."""
-        return self._state.cks is not None
+        """RESPONDER пишет только после первого принятого сообщения, никто — до approve()."""
+        return self._trusted and self._ratchet.can_send
+
+    async def approve(self) -> None:
+        """Человек ответил «Продолжить»: показать пришедшее и отправить накопленное."""
+        while self._held:
+            await self._receive(self._held.pop(0))
+        self._trusted = True
+        async with self._lock:
+            await self._flush_outbox_locked()
 
     @property
     def is_direct(self) -> bool:
@@ -140,7 +140,6 @@ class Session:
                 return
             payload = bytes([filetransfer.KIND_SIGNAL]) + data.encode("utf-8")
             await self._seal_and_send(payload, via_relay=self._relay_alive)
-            self._vault.ratchet.save_state(self._conv, self._state)
 
     def start(self) -> None:
         """Запустить фоновый цикл приёма (идемпотентно)."""
@@ -170,7 +169,6 @@ class Session:
             self._vault.messages.add(
                 self._conv, direction="out", body=data, status="sent"
             )
-            self._vault.ratchet.save_state(self._conv, self._state)
 
     async def send_file(self, filename: str, mime_type: str, data: bytes) -> int:
         """Отправить файл (META-кадр + N чанков); вернуть local message id.
@@ -180,12 +178,6 @@ class Session:
         ``_outbox`` не ставится: очередь рассчитана на цельные независимые
         сообщения, а файл — упорядоченная группа кадров, расширять очередь под
         групповую семантику ради узкого предпраймингового окна не стоит).
-
-        Состояние ratchet сохраняется после КАЖДОГО отправленного кадра (не
-        только в конце): цепочка отправки двигается на каждый ``envelope.seal``,
-        и если процесс упадёт посреди передачи, при рестарте нельзя воскресить
-        стухший ``cks`` — это привело бы к повторному использованию уже
-        использованного ключа ratchet.
         """
         if len(data) > filetransfer.MAX_FILE_SIZE:
             raise ValueError(f"файл превышает лимит {filetransfer.MAX_FILE_SIZE} байт")
@@ -207,12 +199,10 @@ class Session:
             )
             meta_payload = bytes([filetransfer.KIND_FILE_META]) + filetransfer.encode_file_meta(meta)
             await self._seal_and_send(meta_payload)
-            self._vault.ratchet.save_state(self._conv, self._state)
             for idx, chunk in enumerate(chunks):
                 fc = filetransfer.FileChunk(transfer_id=transfer_id, index=idx, data=chunk)
                 chunk_payload = bytes([filetransfer.KIND_FILE_CHUNK]) + filetransfer.encode_file_chunk(fc)
                 await self._seal_and_send(chunk_payload)
-                self._vault.ratchet.save_state(self._conv, self._state)
             local_id = self._vault.messages.add(
                 self._conv, direction="out", body=data, status="sent",
                 kind=filetransfer.kind_for_filename(filename),
@@ -230,13 +220,11 @@ class Session:
             if not self.can_send:
                 return
             await self._seal_and_send(b"")
-            self._vault.ratchet.save_state(self._conv, self._state)
 
     async def _seal_and_send(self, data: bytes, *, via_relay: bool = False) -> None:
         """Запечатать payload и отправить (вызывать под self._lock): по прямому
         каналу, если он есть, при его ошибке — откат на relay."""
-        sealed = envelope.seal(self._state, self._tk, data)
-        frame = encode_message(Data(sealed))
+        frame = encode_message(Data(self._ratchet.encrypt(data)))
         direct = self._direct
         if direct is not None and not via_relay:
             try:
@@ -256,7 +244,6 @@ class Session:
             local_id, data = self._outbox.pop(0)
             await self._seal_and_send(data)
             self._vault.messages.set_status(local_id, "sent")
-        self._vault.ratchet.save_state(self._conv, self._state)
 
     async def _recv_loop(self) -> None:
         try:
@@ -288,36 +275,33 @@ class Session:
             return  # битый кадр — отбросить, сессия жива
         if not isinstance(msg, Data):
             return
+        if self._trusted:
+            await self._receive(msg.sealed)
+            return
+        self._held.append(msg.sealed)
+        self._held_size += len(msg.sealed)
+        if self._held_size > MAX_HELD:
+            raise TransportError("собеседник прислал слишком много до ответа")
+
+    async def _receive(self, sealed: bytes) -> None:
         async with self._lock:
             try:
-                plaintext = envelope.open_(self._state, self._tk, msg.sealed)
-            except Exception:
-                # битый sealed или replay: ratchet не двинулся (decrypt атомарен),
-                # сессия продолжает работать.
+                plaintext = self._ratchet.decrypt(sealed)
+            except DecryptError:
                 return
             persist = None  # (kind, filename, mime_type, body) | None
             signal = None
             if plaintext[:1] == bytes([filetransfer.KIND_SIGNAL]):
                 signal = plaintext[1:].decode("utf-8", "replace")
-                self._vault.ratchet.save_state(self._conv, self._state)
-            elif plaintext == b"":
-                # prime-кадр: продвинул наш ratchet (теперь есть cks), но это не
-                # контент — не персистим сообщение, лишь сохраняем состояние.
-                self._vault.ratchet.save_state(self._conv, self._state)
-            else:
+            elif plaintext:
                 try:
                     persist = self._dispatch_content(plaintext)
                 except Exception:
-                    # битый/невалидный файловый кадр — отбросить, как и
-                    # обычный DATA-кадр выше; сессия жива, ratchet уже
-                    # продвинут (decrypt прошёл), состояние всё же сохраняем.
-                    persist = None
-                if persist is None:
-                    self._vault.ratchet.save_state(self._conv, self._state)
-                else:
+                    persist = None  # неверная часть файла: отбросить, сессия жива
+                if persist is not None:
                     kind, filename, mime_type, body = persist
-                    self._vault.receive_message(
-                        self._conv, body=body, new_state=self._state,
+                    self._vault.messages.add(
+                        self._conv, direction="in", body=body, status="received",
                         kind=kind, filename=filename, mime_type=mime_type,
                     )
             # Первое входящее могло открыть отправляющую цепочку — флашим очередь.
@@ -396,34 +380,3 @@ class Session:
             self._recv_task = None
         self._pending_files.clear()
         await self._transport.close()
-
-
-def open_session(
-    vault,
-    conversation_id: int,
-    transport: Transport,
-    sk: bytes,
-    seed_state,
-    on_message: OnMessage | None = None,
-    on_disconnect: Callable[[], None] | None = None,
-    on_signal: Callable[[str], None] | None = None,
-    on_direct_closed: Callable[[], None] | None = None,
-) -> Session:
-    """Собрать сессию, возобновив или посеяв ratchet (ветка реконнекта).
-
-    ``transform_key`` всегда выводится из текущего ``sk`` (обе стороны после PAKE
-    согласованы). ``seed_state`` (свежий ratchet из хендшейка) используется только
-    если в vault ещё нет состояния для этой беседы; иначе ratchet **возобновляется**
-    из vault.
-    """
-    transform_key = envelope.derive_transform_key(sk)
-    existing = vault.ratchet.load_state(conversation_id)
-    if existing is not None:
-        state = existing
-    else:
-        state = seed_state
-        vault.ratchet.save_state(conversation_id, state)
-    return Session(
-        transport, state, transform_key, vault, conversation_id, on_message,
-        on_disconnect, on_signal, on_direct_closed,
-    )

@@ -1,10 +1,10 @@
 """Сессия с relay и прямым транспортом (WebRTC подменён in-memory парой)."""
 
 import asyncio
+import os
 
-from mys_crypto.primitives import generate_x25519_keypair
-from mys_crypto.ratchet import ratchet_init_alice, ratchet_init_bob
-from mys_decentralized.session import open_session
+from mys_crypto.pqratchet import Ratchet
+from mys_decentralized.session import Session
 from mys_decentralized.transport import InMemoryTransport, Transport
 from mys_storage import create_vault
 
@@ -49,17 +49,16 @@ class _Side:
 
 
 async def _pair(tmp_path):
-    sk = b"k" * 32
-    bob_priv, bob_pub = generate_x25519_keypair()
-    states = [ratchet_init_alice(sk, bob_pub), ratchet_init_bob(sk, (bob_priv, bob_pub))]
+    seeds = os.urandom(32), os.urandom(32), os.urandom(64)
+    states = [Ratchet(*seeds, True), Ratchet(*seeds, False)]
     ta, tb = InMemoryTransport.connected_pair()
     sides = []
     for name, t, st in (("a", ta, states[0]), ("b", tb, states[1])):
         v = create_vault(str(tmp_path / f"{name}.db"), b"pw", params=FAST)
         conv = v.conversations.add(mode="decentralized", room_id=b"room")
         side = _Side(v, conv, _Counting(t))
-        side.session = open_session(
-            v, conv, side.relay, sk, st,
+        side.session = Session(
+            side.relay, st, v, conv,
             on_disconnect=lambda s=side: setattr(s, "disconnected", True),
             on_signal=side.signals.append,
             on_direct_closed=lambda s=side: setattr(s, "direct_closed", s.direct_closed + 1),

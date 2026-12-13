@@ -101,11 +101,12 @@ import ctypes
 ctypes.CDLL(launcher.bundled["portaudio"])
 import mys_desktop.app
 import sounddevice
-from mys_crypto import pake
+from mys_crypto.login import Initiator, Responder
 from mys_decentralized.webrtc import WebRtcLink
-a, ya = pake.cpace_msg(b"prs", b"sid")
-b, yb = pake.cpace_msg(b"prs", b"sid")
-assert pake.cpace_finish(a, yb) == pake.cpace_finish(b, ya)
+a = Initiator(b"prs")
+b = Responder(b"prs", a.hs1)
+hs3, res = a.finish(b.hs2)
+assert res == b.finish(hs3)
 import certifi
 assert os.path.isfile(certifi.where()) and os.path.isfile(launcher.HERE + "/flet/flet")
 END

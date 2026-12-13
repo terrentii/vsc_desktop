@@ -11,8 +11,9 @@ from datetime import datetime
 
 import flet as ft
 
-from mys_decentralized import filetransfer
-from mys_decentralized.errors import PAKEError, PeerUnavailable, RendezvousError
+from mys_crypto import phrase as phrases
+from mys_decentralized import WeakPhrase, filetransfer
+from mys_decentralized.errors import PAKEError, PeerUnavailable, RendezvousError, TransportError
 from mys_desktop import prefs, theme
 from mys_desktop.bridge import UiBridge
 from mys_desktop.fmt import day_name, hm, size
@@ -25,11 +26,13 @@ PATHS = {"direct": "напрямую", "mesh": "через узлы", "relay": "
 
 def explain(e: Exception) -> str:
     if isinstance(e, PAKEError):
-        return "Фразы не совпали. Сверьте их и попробуйте ещё раз"
+        return "Вход не прошёл проверку. Попробуйте ещё раз"
     if isinstance(e, (PeerUnavailable, TimeoutError)):
         return "Собеседник не вышел на связь"
     if isinstance(e, (RendezvousError, OSError)):
         return "Нет связи с сервером"
+    if isinstance(e, TransportError):
+        return "Связь оборвалась. Попробуйте ещё раз"
     return "Не получилось. Создайте канал заново с той же фразой"
 
 
@@ -42,6 +45,7 @@ class P2P:
         self._until: dict[int, float] = {}
         self._error: dict[int, str] = {}
         self._fresh: set[int] = set()
+        self._strangers: set[int] = set()  # фраза верна, но собеседника не узнали
         self._drafts: dict[int, str] = {}
         self._nodes: dict[tuple, ft.Control] = {}
         self._input: ft.TextField | None = None
@@ -85,6 +89,13 @@ class P2P:
         self._draw_list()
         self._draw_pane()
 
+    def _draw_messages(self) -> None:
+        """Только сообщения: если пересобрать и поле ввода, из него пропадёт курсор."""
+        self._draw_list()
+        if self.current is not None:
+            self._draw_feed()
+            refresh(self._feed)
+
     def _title(self, row: dict) -> str:
         return row["title"] or f"Канал {row['id']}"
 
@@ -96,7 +107,7 @@ class P2P:
     def _row(self, r: dict) -> ft.Control:
         cid, on = r["id"], r["id"] == self.current
         soft = "#ccf3f3f1" if on else c("muted")
-        note = "На связи" if cid in self._route else "Ждём собеседника" if cid in self._until else "Не на связи"
+        note = "Не узнали собеседника" if cid in self._strangers else "На связи" if cid in self._route else "Ждём собеседника" if cid in self._until else "Не на связи"
         top = [text(self._title(r), 17, c("bar-ink") if on else None, one=True, expand=True)]
         if cid in self._route:
             top.append(ft.Container(width=8, height=8, bgcolor="#3ccf62" if on else c("green")))
@@ -128,7 +139,15 @@ class P2P:
 
     def _draw_foot(self) -> None:
         cid = self.current
-        if cid in self._route:
+        row = self.vault.vault.conversations.get(cid)
+        if cid in self._strangers:
+            self._foot.content = ft.Column([
+                text("Не узнали собеседника", 18, c("warn")),
+                text("Он ввёл верную фразу, но раньше был другой телефон или компьютер. Если он сменил устройство или переустановил МЫС, продолжайте. Если нет, фразу мог узнать кто-то ещё.", 15, c("muted")),
+                ft.Row([button("Отключиться", self.ui.on(self._refuse, cid), "plain"), button("Продолжить", self.ui.on(self._accept, cid), "primary")],
+                       alignment=ft.MainAxisAlignment.END, spacing=12),
+            ], spacing=8, tight=True)
+        elif cid in self._route:
             self._foot.content = ft.Row([
                 ft.Container(icon("clip", 80 / 3), width=46, height=46, bgcolor=c("sheet"), border=edge(), alignment=ft.Alignment.CENTER, tooltip="Прикрепить", on_click=self.ui.on(self._attach)),
                 self._input,
@@ -139,6 +158,10 @@ class P2P:
             self._tick_text()
             self._foot.content = ft.Row([ft.Column([text("Ждём собеседника", 18), text("Он должен открыть этот канал у себя и тоже выйти на связь", 15, c("muted"))],
                                                    spacing=2, tight=True, expand=True), self._clock], spacing=16)
+        elif row["p2p_version"] < 2:
+            self._foot.content = ft.Row([ft.Column([text("Шифрование обновилось", 18),
+                                                    text("Введите фразу ещё раз, и собеседник пусть сделает то же. Переписка останется", 15, c("muted"))], spacing=2, tight=True, expand=True),
+                                         button("Ввести фразу", lambda _e: self._renew(cid), "primary")], spacing=16)
         else:
             self._foot.content = ft.Row([ft.Column([text(self._error.get(cid, "Собеседник не на связи"), 18, c("warn") if cid in self._error else None),
                                                     text("Нажмите одновременно с ним, ждать будем 5 минут", 15, c("muted"))], spacing=2, tight=True, expand=True),
@@ -198,6 +221,7 @@ class P2P:
                 await asyncio.to_thread(self.vault.delete_conversation, r["id"])
                 self._route.pop(r["id"], None)
                 self._until.pop(r["id"], None)
+                self._strangers.discard(r["id"])
                 if self.current == r["id"]:
                     self.current = None
                 self.draw()
@@ -210,29 +234,58 @@ class P2P:
             phrase = (f.value or "").strip()
             if not phrase:
                 return
-            cid = await asyncio.to_thread(self.vault.p2p_resolve_conversation, phrase)
+            try:
+                cid = await asyncio.to_thread(self.vault.p2p_resolve_conversation, phrase)
+            except WeakPhrase:
+                note.value = f"Фраза короче {phrases.MIN_OWN} знаков, её легко подобрать. Добавьте слов"
+                return refresh(note)
             close()
             self._open(cid)
-            self._connect(cid, phrase)
-        f = field("Общая фраза", autofocus=True, on_submit=self.ui.on(go))
+            self._connect(cid)
+
+        def invent(_e):
+            f.value, note.value = phrases.generate(), ""
+            refresh(f)
+            refresh(note)
+        f = field("Общая фраза", autofocus=True, on_submit=self.ui.on(go), multiline=True, min_lines=1, max_lines=4, shift_enter=True)
+        note = text("", 15, c("warn"))
         close = self.ui.modal("Новый канал", [
-            text("Собеседник вводит у себя такую же фразу. Возьмите несколько случайных слов: короткую могут подобрать. Передайте её лично, а не в чате.", color=c("muted")),
-            f, ft.Row([button("Выйти на связь", self.ui.on(go), "primary")], alignment=ft.MainAxisAlignment.END)])
+            text("Собеседник вводит у себя такую же фразу. Надёжнее всего та, которую придумает приложение. Передайте её лично, а не в чате.", color=c("muted")),
+            f, note, ft.Row([button("Придумать фразу", invent, "plain"), button("Выйти на связь", self.ui.on(go), "primary")], alignment=ft.MainAxisAlignment.END, spacing=12)])
+
+    def _renew(self, cid: int) -> None:
+        async def go():
+            phrase = (f.value or "").strip()
+            if not phrase:
+                return
+            if not await asyncio.to_thread(self.vault.p2p_renew, cid, phrase):
+                note.value = "Это другая фраза. Введите ту же, что и раньше"
+                return refresh(note)
+            close()
+            self._connect(cid)
+        f = field("Фраза этого канала", autofocus=True, on_submit=self.ui.on(go), multiline=True, min_lines=1, max_lines=4, shift_enter=True)
+        note = text("", 15, c("warn"))
+        close = self.ui.modal("Шифрование обновилось", [
+            text("Введите фразу ещё раз точно так же, как раньше, и собеседник пусть сделает то же. Переписка останется.", color=c("muted")),
+            f, note, ft.Row([button("Выйти на связь", self.ui.on(go), "primary")], alignment=ft.MainAxisAlignment.END)])
+
+    async def _accept(self, cid: int) -> None:
+        await asyncio.to_thread(self.vault.p2p_accept_peer, cid)
+
+    async def _refuse(self, cid: int) -> None:
+        await asyncio.to_thread(self.vault.p2p_stop, cid)
 
     # Связь
 
-    def _connect(self, cid: int, phrase: str | None = None) -> None:
-        if cid in self._until or cid in self._route:
+    def _connect(self, cid: int) -> None:
+        if cid in self._until or cid in self._route or cid in self._strangers:
             return
         self._error.pop(cid, None)
         self._until[cid] = time.monotonic() + WAIT
 
         def work():
             try:
-                if phrase is None:
-                    self.vault.p2p_reconnect(cid, timeout=WAIT)
-                else:
-                    self.vault.p2p_start_session(phrase, timeout=WAIT)
+                self.vault.p2p_reconnect(cid, timeout=WAIT)
                 self._bridge.post(self._connected, cid, None)
             except Exception as e:
                 self._bridge.post(self._connected, cid, e)
@@ -260,7 +313,10 @@ class P2P:
             await asyncio.sleep(1)
 
     def _state(self, cid: int, state: str) -> None:
-        if state == "disconnected":
+        self._strangers.discard(cid)
+        if state == "stranger":
+            self._strangers.add(cid)
+        elif state == "disconnected":
             self._route.pop(cid, None)
         else:
             self._route[cid] = state if state in PATHS else self._route.get(cid, "relay")
@@ -276,7 +332,7 @@ class P2P:
             self.page.run_task(self._arrived_note, cid)
         if cid != self.current:
             self._fresh.add(cid)
-        self.draw()
+        self._draw_messages()
 
     # Сообщения
 
@@ -292,7 +348,7 @@ class P2P:
             self._input.value = value
             refresh(self._input)
             raise
-        self.draw()
+        self._draw_messages()
         await self._input.focus()
 
     async def _attach(self) -> None:

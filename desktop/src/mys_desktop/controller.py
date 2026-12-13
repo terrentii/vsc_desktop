@@ -53,7 +53,7 @@ class AppController:
         if self.p2p_has_session(conversation_id):
             self._service.stop_session(conversation_id)
         self.vault.messages.delete_for_conversation(conversation_id)
-        self.vault.ratchet.delete(conversation_id)
+        self.vault.peer_memory.delete(conversation_id)
         self.vault.conversations.delete(conversation_id)
 
     def list_messages(self, conversation_id: int) -> list[dict]:
@@ -67,16 +67,23 @@ class AppController:
         self._ensure_p2p().send_file(conversation_id, filename, mime_type, data)
 
     def p2p_resolve_conversation(self, phrase: str) -> int:
-        """Найти или завести канал по фразе, не выходя в сеть."""
+        """Найти или завести канал по фразе, не выходя в сеть. Бросает WeakPhrase. Не из потока интерфейса."""
         return self._ensure_p2p().resolve_conversation(phrase)
 
-    def p2p_start_session(self, phrase: str, *, timeout: float | None = None) -> int:
-        """Ждёт собеседника и блокирует: звать из фонового потока."""
-        return self._ensure_p2p().start_session(phrase, timeout=timeout)
+    def p2p_renew(self, conversation_id: int, phrase: str) -> bool:
+        """Перевести старый канал на новое шифрование. False — это другая фраза. Не из потока интерфейса."""
+        return self._ensure_p2p().renew(conversation_id, phrase)
 
     def p2p_reconnect(self, conversation_id: int, *, timeout: float | None = None) -> None:
-        """То же для знакомого канала, без фразы."""
+        """Ждёт собеседника и блокирует: звать из фонового потока."""
         self._ensure_p2p().reconnect(conversation_id, timeout=timeout)
+
+    def p2p_accept_peer(self, conversation_id: int) -> None:
+        self._ensure_p2p().accept_peer(conversation_id)
+
+    def p2p_stop(self, conversation_id: int) -> None:
+        if self.p2p_has_session(conversation_id):
+            self._service.stop_session(conversation_id)
 
     def p2p_has_session(self, conversation_id: int) -> bool:
         return self._service is not None and self._service.has_session(conversation_id)

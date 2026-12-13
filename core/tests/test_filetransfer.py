@@ -135,3 +135,15 @@ def test_validate_meta_rejects_too_many_chunks():
 def test_validate_meta_rejects_nonpositive_chunk_size():
     with pytest.raises(ValueError):
         ft.validate_meta(_meta(chunk_size=0, chunk_count=0))
+
+
+def test_full_chunk_fits_into_a_mesh_packet():
+    import os
+
+    from mys_crypto.pqratchet import Ratchet
+    from mys_decentralized.protocol import Data, encode_message
+    from mys_mesh.packet import MAX_DATA
+
+    chunk = ft.encode_file_chunk(ft.FileChunk(transfer_id=bytes(16), index=1, data=bytes(ft.CHUNK_SIZE)))
+    ratchet = Ratchet(os.urandom(32), os.urandom(32), os.urandom(64), True)
+    assert len(encode_message(Data(ratchet.encrypt(b"\2" + chunk)))) == 63_795 <= MAX_DATA

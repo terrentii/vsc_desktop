@@ -12,15 +12,23 @@ import asyncio
 import threading
 from collections.abc import Callable
 
-from .handshake import handshake
-from .protocol import Role, derive_room_params
+from mys_crypto.login import Peer
+from mys_crypto.phrase import MIN_OWN, derive_channel, normalize
+from mys_crypto.pqratchet import Ratchet
+
+from .login import login
+from .protocol import Role, legacy_room_id
 from .mesh_path import pair
-from .session import Session, open_session
+from .session import Session
 from .transport import spawn
 
 OnMessage = Callable[[int, bytes], None]
 OnStateChange = Callable[[int, str], None]
 OnError = Callable[[int | None, Exception], None]
+
+
+class WeakPhrase(ValueError):
+    """Фраза для нового канала короче MIN_OWN знаков."""
 
 
 def _noop(*_args):
@@ -73,6 +81,8 @@ class P2PService:
         self._ready = threading.Event()
         self._sessions: dict[int, Session] = {}
         self._roles: dict[int, Role] = {}
+        self._own: set[bytes] = set()  # см. mys_crypto.login.Responder
+        self._unconfirmed: dict[int, tuple] = {}  # не узнали собеседника, ждём ответа человека
 
     # Жизненный цикл потока/loop
 
@@ -163,21 +173,39 @@ class P2PService:
 
         Блокирует до установления канала и хендшейка (по умолчанию до
         ``connect_timeout`` — 5 минут — пока пир не войдёт в комнату). Провал
-        PAKE/таймаут пира пробрасывается вызывающему (PAKEError/PeerUnavailable)
+        входа/таймаут пира пробрасывается вызывающему (PAKEError/PeerUnavailable)
         для показа в UI. ``timeout`` переопределяет ожидание пира на этот вызов.
         """
         budget = (timeout or self._connect_timeout) + 10.0
         return self._submit(self._start_session(phrase, timeout), timeout=budget)
 
     def resolve_conversation(self, phrase: str) -> int:
-        """Найти/завести беседу по фразе локально, без сети.
+        """Найти, перевести со старой версии или завести беседу по фразе, без сети.
 
-        Только vault-операции (потокобезопасны сами по себе — не требуют event
-        loop сервиса) — можно звать из любого потока ДО ``start_session``, чтобы
-        сразу получить ``conversation_id`` и показать в UI окно ожидания пира,
-        не дожидаясь сетевого хендшейка."""
-        room_id, _prs = derive_room_params(phrase)
-        return self._conversation_for(room_id)
+        Из любого потока, кроме потока интерфейса: ключ из фразы считается долго.
+        Дальше можно звать ``reconnect``. Бросает :class:`WeakPhrase`."""
+        room_id, prs = derive_channel(phrase)
+        old = legacy_room_id(phrase)
+        found = {row["room_id"]: row["id"] for row in self._vault.conversations.list(self._mode)}
+        conv_id = found.get(room_id) or found.get(old)
+        if conv_id is None:
+            if len(normalize(phrase).decode()) < MIN_OWN:
+                raise WeakPhrase(f"короче {MIN_OWN} знаков")
+            conv_id = self._vault.conversations.add(mode=self._mode, room_id=room_id)
+        self._vault.conversations.set_channel(conv_id, room_id, prs)
+        return conv_id
+
+    def renew(self, conversation_id: int, phrase: str) -> bool:
+        """Перевести канал версии 1 на версию 2. False — это другая фраза."""
+        row = self._vault.conversations.get(conversation_id)
+        if row is None or row["room_id"] != legacy_room_id(phrase):
+            return False
+        self._vault.conversations.set_channel(conversation_id, *derive_channel(phrase))
+        return True
+
+    def accept_peer(self, conversation_id: int, *, timeout: float = 15.0) -> None:
+        """Ответ «Продолжить» на состояние ``stranger``. Отказ — ``stop_session``."""
+        self._submit(self._accept_peer(conversation_id), timeout=timeout)
 
     def reconnect(self, conversation_id: int, *, timeout: float | None = None) -> None:
         """Возобновить P2P-канал уже известной беседы без повторного ввода фразы.
@@ -207,19 +235,9 @@ class P2PService:
 
     # Корутины (исполняются в loop-потоке)
 
-    def _conversation_for(self, room_id: bytes) -> int:
-        for conv in self._vault.conversations.list(self._mode):
-            if conv["room_id"] == room_id:
-                return conv["id"]
-        return self._vault.conversations.add(mode=self._mode, room_id=room_id)
-
     async def _start_session(self, phrase: str, timeout: float | None = None) -> int:
-        room_id, prs = derive_room_params(phrase)
-        conv_id = self._conversation_for(room_id)
-        # Сохраняем PRS сразу — даже если сам коннект ниже провалится/истечёт по
-        # таймауту, беседа уже реконнектится дальше без повторного ввода фразы.
-        self._vault.conversations.set_prs(conv_id, prs)
-        await self._connect(conv_id, room_id, prs, timeout=timeout)
+        conv_id = await asyncio.to_thread(self.resolve_conversation, phrase)
+        await self._reconnect(conv_id, timeout)
         return conv_id
 
     async def _reconnect(self, conversation_id: int, timeout: float | None = None) -> None:
@@ -227,11 +245,8 @@ class P2PService:
         if row is None:
             raise RuntimeError(f"беседа {conversation_id} не найдена")
         room_id, prs = row.get("room_id"), row.get("p2p_prs")
-        if room_id is None or prs is None:
-            raise RuntimeError(
-                "для этого канала нет сохранённой фразы — откройте его заново "
-                "через «+ Новый канал» с той же фразой"
-            )
+        if room_id is None or prs is None or row["p2p_version"] < 2:
+            raise RuntimeError("для этого канала нужно ввести фразу")
         await self._connect(conversation_id, room_id, prs, timeout=timeout)
 
     async def _connect(
@@ -249,32 +264,28 @@ class P2PService:
             # Кандидатов не анонсируем: прямой путь — WebRTC поверх готовой сессии.
             role, transport, path, rv = await pair(self._rendezvous_url, self.mesh, room_id, prs, wait)
 
-            result = await handshake(transport, prs, role)
+            result = await login(transport, prs, role, self._vault.peer_memory.load(conv_id), self._own)
+            known = result.peer is not Peer.CHANGED
             # прямой WebRTC сигналит через relay-сервер — поверх mesh его не поднимаем
             link = self._direct_factory() if self._direct_factory is not None and path == "relay" else None
-            session = open_session(
-                self._vault, conv_id, transport, result.sk, result.ratchet_state,
+            session = Session(
+                transport, Ratchet(result.root, result.x_seed, result.m_seed, role == Role.INITIATOR),
+                self._vault, conv_id,
                 on_message=lambda body, _cid=conv_id: self._on_message(_cid, body),
                 on_disconnect=lambda _cid=conv_id: self._handle_disconnect(_cid),
                 on_signal=link.on_signal if link is not None else None,
                 on_direct_closed=lambda _cid=conv_id: self._on_state_change(_cid, "relay"),
+                trusted=known,
             )
             self._sessions[conv_id] = session
             self._roles[conv_id] = role
-            if link is not None:
-                self._start_direct(conv_id, session, role, link)
-            session.start()
-            # INITIATOR праймит ratchet ответчика: шлёт первое (служебное) сообщение,
-            # из которого RESPONDER выводит свою отправляющую цепочку (порядок
-            # отправки в Double Ratchet). Best-effort — провал не рушит сессию.
-            if role == Role.INITIATOR:
-                try:
-                    await session.send_prime()
-                except Exception:
-                    pass
-            self._on_state_change(conv_id, "connected")
-            if path == "mesh":
-                self._on_state_change(conv_id, "mesh")
+            if known:
+                self._vault.peer_memory.save(conv_id, result.memory)
+                await self._begin(conv_id, session, role, link, path)
+            else:
+                self._unconfirmed[conv_id] = result.memory, role, link, path
+                session.start()
+                self._on_state_change(conv_id, "stranger")
         except Exception as exc:
             # Провал хендшейка/сети: закрыть всё, что успели открыть, иначе
             # утёкшее соединение держит rendezvous-сервер (wait_closed зависнет).
@@ -282,6 +293,34 @@ class P2PService:
             await _safe_close(rv)
             self._on_error(conv_id, exc)
             raise
+
+    async def _begin(self, conv_id: int, session, role, link, path) -> None:
+        if link is not None:
+            self._start_direct(conv_id, session, role, link)
+        session.start()
+        # RESPONDER не может писать, пока не получит первое сообщение, хотя бы пустое
+        if role == Role.INITIATOR:
+            try:
+                await session.send_prime()
+            except Exception:
+                pass
+        self._on_state_change(conv_id, "connected")
+        if path == "mesh":
+            self._on_state_change(conv_id, "mesh")
+
+    async def _accept_peer(self, conv_id: int) -> None:
+        session, waiting = self._sessions.get(conv_id), self._unconfirmed.pop(conv_id, None)
+        if session is None or waiting is None:
+            raise KeyError(f"беседа {conv_id} не ждёт ответа")
+        memory, role, link, path = waiting
+        self._vault.peer_memory.save(conv_id, memory)
+        if role == Role.INITIATOR:
+            await session.approve()
+            await self._begin(conv_id, session, role, link, path)
+        else:
+            # Среди ждущих сообщений может быть предложение прямого канала: сначала слушатель
+            await self._begin(conv_id, session, role, link, path)
+            await session.approve()
 
     def _start_direct(self, conv_id: int, session, role, link) -> None:
         """Прямой канал поверх живой сессии. Обрыв — откат на relay (сессия
@@ -321,6 +360,7 @@ class P2PService:
         Зовётся из ``Session._recv_loop`` — та работает как таск на loop-потоке
         сервиса, поэтому состояние (``_sessions``/``_roles``) можно трогать
         напрямую, без ``_submit``."""
+        self._unconfirmed.pop(conversation_id, None)
         link = self._links.pop(conversation_id, None)
         if link is not None:
             link.close()
@@ -343,6 +383,7 @@ class P2PService:
         await session.send_file(filename, mime_type, data)
 
     async def _stop_session(self, conversation_id: int) -> None:
+        self._unconfirmed.pop(conversation_id, None)
         link = self._links.pop(conversation_id, None)
         if link is not None:
             link.close()

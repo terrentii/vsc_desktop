@@ -2,7 +2,7 @@
 
 import time
 
-from mys_crypto import ratchet
+from mys_crypto.login import Memory
 
 
 def _row_factory(cursor, row):
@@ -104,10 +104,11 @@ class ConversationsRepo(_Base):
         cur.row_factory = _row_factory
         return cur.fetchall()
 
-    def set_prs(self, conversation_id: int, prs: bytes) -> None:
-        """Сохранить PRS (вход CPace) для беглого реконнекта P2P без фразы."""
+    def set_channel(self, conversation_id: int, room_id: bytes, prs: bytes) -> None:
+        """Канал P2P версии 2: prs нужен, чтобы выходить на связь без фразы."""
         self._c.execute(
-            "UPDATE conversations SET p2p_prs=? WHERE id=?", (prs, conversation_id)
+            "UPDATE conversations SET room_id=?, p2p_prs=?, p2p_version=2 WHERE id=?",
+            (room_id, prs, conversation_id),
         )
         self._c.commit()
 
@@ -236,25 +237,23 @@ class MessagesRepo(_Base):
         self._c.commit()
 
 
-class RatchetRepo(_Base):
-    def save_state(self, conversation_id: int, state) -> None:
-        blob = ratchet.serialize_state(state)
+class PeerMemoryRepo(_Base):
+    """Секреты двух последних входов P2P: по ним узнаём собеседника."""
+
+    def load(self, conversation_id: int) -> Memory:
+        row = self._c.execute(
+            "SELECT rs1, rs2 FROM p2p_memory WHERE conversation_id=?", (conversation_id,)
+        ).fetchone()
+        return Memory(*row) if row else Memory()
+
+    def save(self, conversation_id: int, memory: Memory) -> None:
         self._c.execute(
-            "INSERT INTO ratchet_state(conversation_id, state_blob, updated_at) VALUES(?,?,?)"
-            " ON CONFLICT(conversation_id) DO UPDATE SET state_blob=excluded.state_blob,"
-            " updated_at=excluded.updated_at",
-            (conversation_id, blob, time.time()),
+            "INSERT INTO p2p_memory(conversation_id, rs1, rs2) VALUES(?,?,?)"
+            " ON CONFLICT(conversation_id) DO UPDATE SET rs1=excluded.rs1, rs2=excluded.rs2",
+            (conversation_id, memory.rs1, memory.rs2),
         )
         self._c.commit()
 
-    def load_state(self, conversation_id: int):
-        row = self._c.execute(
-            "SELECT state_blob FROM ratchet_state WHERE conversation_id=?", (conversation_id,)
-        ).fetchone()
-        if row is None:
-            return None
-        return ratchet.deserialize_state(row[0])
-
     def delete(self, conversation_id: int) -> None:
-        self._c.execute("DELETE FROM ratchet_state WHERE conversation_id=?", (conversation_id,))
+        self._c.execute("DELETE FROM p2p_memory WHERE conversation_id=?", (conversation_id,))
         self._c.commit()

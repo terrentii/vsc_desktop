@@ -1,6 +1,6 @@
-"""Wire-протокол: деривация room_id/prs, фрейминг, сериализация сообщений.
+"""Wire-протокол: фрейминг, сериализация сообщений.
 
-Чистые байты и деривация — ни сокетов, ни крипто-склейки: сеть
+Чистые байты — ни сокетов, ни крипто-склейки: сеть
 оперирует непрозрачными кадрами. Сервер видит только ``room_id`` и
 непрозрачный payload; фраза и открытый текст сюда не попадают.
 
@@ -12,8 +12,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from enum import IntEnum
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from mys_crypto.primitives import hkdf
 
 from .errors import TransportError
 
@@ -22,24 +21,11 @@ Candidate = tuple[str, int]
 _HEADER = 6  # u8 type + u8 flags + u32 length
 
 
-# Деривация room_id / prs из фразы
-
-def derive_room_params(phrase: str) -> tuple[bytes, bytes]:
-    """Фраза → ``(room_id, prs)``: независимые значения.
-
-    ``room_id`` отдаётся серверу, ``prs`` (вход CPace) не покидает клиент. Оба
-    выводятся из общего seed разными HKDF-``info``, так что по ``room_id`` нельзя
-    восстановить ни фразу, ни ``prs``.
-    """
+def legacy_room_id(phrase: str) -> bytes:
+    """Номер комнаты версии 1: по нему узнаём старый канал, когда фразу ввели заново."""
     norm = unicodedata.normalize("NFKC", phrase).strip().encode("utf-8")
     seed = hashlib.blake2b(norm, digest_size=32, person=b"mys-phrase").digest()
-    room_id = _hkdf(seed, b"mys-room-id")
-    prs = _hkdf(seed, b"mys-pake-prs")
-    return room_id, prs
-
-
-def _hkdf(ikm: bytes, info: bytes) -> bytes:
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=b"", info=info).derive(ikm)
+    return hkdf(seed, 32, b"", b"mys-room-id")
 
 
 # Типы сообщений
@@ -50,15 +36,17 @@ class MsgType(IntEnum):
     PUNCH = 3       # клиент↔клиент: hole-punch проба
     PUNCH_ACK = 4   # клиент↔клиент: подтверждение прямого пути
     RELAY = 5       # клиент↔сервер↔клиент: ретрансляция непрозрачного payload
-    PAKE = 6        # CPace-сообщение (Y) — открыто по дизайну PAKE
-    CONFIRM = 7     # key-confirmation MAC
-    DATA = 8        # E2E-защищённый envelope.seal(...)
+    # 6 и 7 занимал вход версии 1
+    DATA = 8        # сообщение mys_crypto.pqratchet
     PEER_LEFT = 9   # сервер → клиент: второй участник комнаты отключился
+    HS1 = 10        # вход версии 2, см. mys_crypto.login
+    HS2 = 11
+    HS3 = 12
 
 
 class Role(IntEnum):
-    INITIATOR = 0   # первый в комнате: Alice в ratchet, лекс. первый в CPace
-    RESPONDER = 1   # второй в комнате: Bob
+    INITIATOR = 0   # первый в комнате: начинает вход
+    RESPONDER = 1   # второй в комнате
 
 
 # Фрейминг
@@ -174,41 +162,6 @@ class Pair:
 
 
 @dataclass
-class Pake:
-    y: bytes
-    ad: bytes = b""
-
-    TYPE = MsgType.PAKE
-
-    def payload(self) -> bytes:
-        buf = bytearray()
-        _put_var(buf, self.y)
-        _put_var(buf, self.ad)
-        return bytes(buf)
-
-    @classmethod
-    def parse(cls, payload: bytes) -> "Pake":
-        mv = memoryview(payload)
-        y, pos = _get_var(mv, 0)
-        ad, _ = _get_var(mv, pos)
-        return cls(y=y, ad=ad)
-
-
-@dataclass
-class Confirm:
-    mac: bytes
-
-    TYPE = MsgType.CONFIRM
-
-    def payload(self) -> bytes:
-        return self.mac
-
-    @classmethod
-    def parse(cls, payload: bytes) -> "Confirm":
-        return cls(mac=payload)
-
-
-@dataclass
 class Data:
     sealed: bytes
 
@@ -220,6 +173,30 @@ class Data:
     @classmethod
     def parse(cls, payload: bytes) -> "Data":
         return cls(sealed=payload)
+
+
+@dataclass
+class _Handshake:
+    body: bytes
+
+    def payload(self) -> bytes:
+        return self.body
+
+    @classmethod
+    def parse(cls, payload: bytes):
+        return cls(payload)
+
+
+class Hs1(_Handshake):
+    TYPE = MsgType.HS1
+
+
+class Hs2(_Handshake):
+    TYPE = MsgType.HS2
+
+
+class Hs3(_Handshake):
+    TYPE = MsgType.HS3
 
 
 class Relay:
@@ -288,18 +265,19 @@ class PeerLeft:
         return cls()
 
 
-Message = Hello | Pair | Pake | Confirm | Data | Relay | Punch | PunchAck | PeerLeft
+Message = Hello | Pair | Data | Relay | Punch | PunchAck | PeerLeft | Hs1 | Hs2 | Hs3
 
 _PARSERS: dict[MsgType, type] = {
     MsgType.HELLO: Hello,
     MsgType.PAIR: Pair,
-    MsgType.PAKE: Pake,
-    MsgType.CONFIRM: Confirm,
     MsgType.DATA: Data,
     MsgType.RELAY: Relay,
     MsgType.PUNCH: Punch,
     MsgType.PUNCH_ACK: PunchAck,
     MsgType.PEER_LEFT: PeerLeft,
+    MsgType.HS1: Hs1,
+    MsgType.HS2: Hs2,
+    MsgType.HS3: Hs3,
 }
 
 

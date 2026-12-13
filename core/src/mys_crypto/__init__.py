@@ -1,5 +1,1 @@
-"""Крипто-ядро МЫС Desktop."""
-
-from . import envelope, pake, primitives, ratchet, transform
-
-__all__ = ["primitives", "transform", "ratchet", "envelope", "pake"]
+"""Криптография МЫС: фраза, вход и переписка P2P (docs/protocol-v2.md), шифрование mesh."""

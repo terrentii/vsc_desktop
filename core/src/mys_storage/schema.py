@@ -85,6 +85,16 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (7, [
         "ALTER TABLE conversations ADD COLUMN p2p_prs BLOB",
     ]),
+    # v8 — протокол P2P версии 2 (docs/protocol-v2.md): память о собеседнике.
+    # Ключи старой переписки больше не нужны, новые живут только в памяти.
+    (8, [
+        "ALTER TABLE conversations ADD COLUMN p2p_version INTEGER NOT NULL DEFAULT 1",
+        "CREATE TABLE p2p_memory ("
+        " conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,"
+        " rs1 BLOB NOT NULL,"
+        " rs2 BLOB)",
+        "DROP TABLE ratchet_state",
+    ]),
 ]
 
 TARGET_VERSION = MIGRATIONS[-1][0]

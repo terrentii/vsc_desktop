@@ -1,4 +1,4 @@
-"""Тесты wire-протокола: деривация room_id/prs, фрейминг, сериализация сообщений."""
+"""Тесты wire-протокола: фрейминг, сериализация сообщений."""
 
 import pytest
 
@@ -6,30 +6,10 @@ from mys_decentralized import protocol as p
 from mys_decentralized.errors import TransportError
 
 
-# Деривация room_id / prs
-
-def test_derive_room_params_deterministic():
-    a = p.derive_room_params("общая секретная фраза")
-    b = p.derive_room_params("общая секретная фраза")
-    assert a == b
-    room_id, prs = a
-    assert len(room_id) == 32 and len(prs) == 32
-
-
-def test_room_id_and_prs_are_independent():
-    room_id, prs = p.derive_room_params("phrase")
-    assert room_id != prs
-
-
-def test_phrase_normalization_nfkc_and_strip():
-    # NFKC схлопывает совместимые формы; обрамляющие пробелы убираются.
-    base = p.derive_room_params("café")
-    assert p.derive_room_params("  café  ") == base
-    assert p.derive_room_params("café") == base  # 'e' + комбинирующий акут
-
-
-def test_different_phrases_differ():
-    assert p.derive_room_params("alpha") != p.derive_room_params("beta")
+def test_legacy_room_id():
+    """Посчитано версией 1.0.2: иначе старые каналы не узнать."""
+    assert p.legacy_room_id("  тестовая фраза ").hex() == "ebab3d7b83d7d3e4566a527be974f946b38366600fec0edc4e25a57c35e5a33d"
+    assert p.legacy_room_id("Тестовая фраза") != p.legacy_room_id("тестовая фраза")
 
 
 # Фрейминг
@@ -77,16 +57,10 @@ def test_pair_round_trip():
     assert out == msg
 
 
-def test_pake_round_trip():
-    msg = p.Pake(y=b"Y" * 32, ad=b"context")
-    out, _ = p.decode_message(p.encode_message(msg))
-    assert out == msg
-
-
-def test_confirm_round_trip():
-    msg = p.Confirm(mac=b"m" * 32)
-    out, _ = p.decode_message(p.encode_message(msg))
-    assert out == msg
+def test_login_frames_round_trip():
+    for kind in (p.Hs1, p.Hs2, p.Hs3):
+        out, _ = p.decode_message(p.encode_message(kind(b"body")))
+        assert type(out) is kind and out == kind(b"body")
 
 
 def test_data_round_trip():

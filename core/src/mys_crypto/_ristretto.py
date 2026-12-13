@@ -3,10 +3,10 @@
 Зачем ctypes, а не PyNaCl: колесо PyNaCl не экспонирует символы
 ``crypto_core_ristretto255_*`` ни на одном уровне (проверено на 1.6.2), хотя
 libsodium их содержит. Системный libsodium (>= 1.0.18) даёт аудированный
-ristretto255 — проверенный примитив ровно под ciphersuite CPace-ristretto255.
+ristretto255 — проверенный примитив ровно под ciphersuite CPace на ristretto255.
 Здесь только вызовы libsodium: ни математики группы, ни I/O.
 
-Модуль приватный: наружу ristretto255 уходит через :mod:`mys_crypto.pake`.
+Модуль приватный: наружу ristretto255 уходит через :mod:`mys_crypto.login`.
 """
 
 import ctypes
