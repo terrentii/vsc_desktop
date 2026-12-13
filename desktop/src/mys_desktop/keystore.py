@@ -1,6 +1,7 @@
 """Ключ хранилища в системном хранилище паролей (Windows Credential Manager, Secret Service).
 
 Если его нет, приложение спрашивает мастер-пароль при запуске: рядом с базой ключ не кладём.
+Ловим любые ошибки: keyring пропускает наружу и сбои D-Bus, когда служба паролей не запустилась.
 """
 
 from __future__ import annotations
@@ -10,7 +11,6 @@ import os
 import secrets
 
 import keyring
-from keyring.errors import KeyringError
 
 from mys_desktop.controller import AppController
 from mys_storage import VaultLocked, WrongPassword
@@ -22,7 +22,7 @@ SERVICE = "МЫС"
 def load(vault_path: str) -> str | None:
     try:
         return keyring.get_password(SERVICE, os.path.abspath(vault_path))
-    except KeyringError as e:
+    except Exception as e:
         log.warning("системное хранилище паролей недоступно: %s", type(e).__name__)
         return None
 
@@ -32,7 +32,7 @@ def save(vault_path: str, password: str) -> bool:
     try:
         keyring.set_password(SERVICE, os.path.abspath(vault_path), password)
         return keyring.get_password(SERVICE, os.path.abspath(vault_path)) == password
-    except KeyringError as e:
+    except Exception as e:
         log.warning("ключ не сохранён: %s", type(e).__name__)
         return False
 
@@ -40,7 +40,7 @@ def save(vault_path: str, password: str) -> bool:
 def forget(vault_path: str) -> None:
     try:
         keyring.delete_password(SERVICE, os.path.abspath(vault_path))
-    except KeyringError:
+    except Exception:
         pass
 
 
