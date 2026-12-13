@@ -1,6 +1,6 @@
 [project]
 name = "mys-desktop"
-version = "1.0.1"
+version = "1.0.2"
 description = "МЫС для компьютера"
 requires-python = ">=3.13"
 dependencies = ["mys-core", "flet[desktop]==1.1.4", "flet-notifications==1.1.4", "httpx", "websockets", "pillow", "av", "sounddevice", "keyring"]

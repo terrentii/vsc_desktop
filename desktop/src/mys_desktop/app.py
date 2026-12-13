@@ -248,6 +248,7 @@ class App:
             self.p2p.focused = focused
         if self.center:
             self.center.focused = focused
+            self.page.run_task(self.center.look)
             self.center.chat.focus_changed()
 
     def _closed(self, _e) -> None:

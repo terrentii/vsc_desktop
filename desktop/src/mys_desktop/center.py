@@ -526,12 +526,17 @@ class Center:
     def is_typing(self, room_id: int) -> bool:
         return room_id in self._typing
 
+    async def look(self) -> None:
+        """«В сети» собеседник видит, только пока окно в фокусе."""
+        await self.api.push({"type": "active", "on": self.focused})
+
     async def _event(self, e: dict) -> None:
         kind, room_id = e["type"], e.get("room_id")
         r = self.rooms.get(room_id)
         if kind in ("ready", "closed"):
             self._online = kind == "ready"
             self._draw_status()
+            await self.look()
         elif kind == "message":
             if r is None:
                 return await self.refresh_room(room_id)
